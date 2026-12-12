@@ -294,6 +294,10 @@ struct StreamScreen: View {
     @AppStorage(StreamClient.largerPictureKey) private var largerPicture = false
     /// This device's touch mode on the stream picture (`TouchMode`, issue #178): Direct Touch by default.
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
+    /// While the picture is on an external display (ExternalPicture), the picture's place here is a trackpad whatever
+    /// Touch Mode says: the device is the display's controller, and a finger on the outline has no picture under it.
+    @ObservedObject private var external = ExternalPicture.shared
+    private var touchMode: TouchMode { external.active ? .trackpad : TouchMode.stored(touchModeRaw) }
     /// Larger Picture as it was in effect when the Settings panel opened (`largerPictureNow`), which
     /// the arrangement keeps until the panel closes; nil while it is closed. The panel hangs under row
     /// 1, which the arrangement moves by the picture's growth (157 pt on an 18 Pro Max), so a change
@@ -444,7 +448,7 @@ struct StreamScreen: View {
                 // the laptop layout (unless full screen hides the trackpad) or when Trackpad mode is chosen
                 // (#178), and a rotation or mode change re-renders it at once; the Mac's arrow stays.
                 .onChange(of: TouchMode.showsPointer(isPortrait: DuoLayout.of(geo.size).isPortrait && !hidden,
-                                                     mode: TouchMode.stored(touchModeRaw)), initial: true) { _, show in
+                                                     mode: touchMode), initial: true) { _, show in
                     client.setPointerLayout(portrait: show)
                 }
                 // The clipboard's chip on screen or not: its 20 s run only while it is, and VoiceOver
@@ -2015,7 +2019,7 @@ struct StreamScreen: View {
                 // Trackpad mode (TouchMode, #178): the whole picture is the Mac's trackpad, over the input view,
                 // which still takes the Pencil, iPadOS's pointer and the keyboard (`pointerTouch`). Its clicks carry
                 // the key row's latch and lock as the input view's touches do: none here, on the device's side (#268).
-                if TouchMode.stored(touchModeRaw) == .trackpad {
+                if touchMode == .trackpad {
                     TrackpadView(send: { client.sendInput($0) },
                                  setPointer: { client.setOwnPointer($0, from: .trackpad) },
                                  feed: { let f = client.pointerFeedState; return (f.anchor, f.reseeds) },

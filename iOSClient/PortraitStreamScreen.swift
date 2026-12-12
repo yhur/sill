@@ -181,6 +181,10 @@ struct PortraitStreamScreen: View {
     var largerKeyboard: CGFloat? = nil
     /// This device's touch mode on the stream picture (`TouchMode`, issue #178).
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
+    /// While the picture is on an external display (ExternalPicture), the picture's place here is a trackpad whatever
+    /// Touch Mode says: the device is the display's controller, and a finger on the outline has no picture under it.
+    @ObservedObject private var external = ExternalPicture.shared
+    private var touchMode: TouchMode { external.active ? .trackpad : TouchMode.stored(touchModeRaw) }
     /// The picture's pinch zoom (StreamScreen's; StreamZoom): not watched here, only by the picture's
     /// own view, so a pinch redraws nothing else.
     let zoom: StreamZoomModel
@@ -687,7 +691,7 @@ struct PortraitStreamScreen: View {
             // as the input view's touches do, only while the row shows them (`keys`, #268); and it takes this
             // screen's Follow the Pointer link as the pad below does, with nothing to follow: no pinch reaches
             // the picture in Trackpad mode, and the mode's change gave back the whole picture (#327).
-            if TouchMode.stored(touchModeRaw) == .trackpad {
+            if touchMode == .trackpad {
                 TrackpadView(send: { client.sendInput($0) },
                              setPointer: { client.setOwnPointer($0, from: .trackpad) },
                              feed: { let f = client.pointerFeedState; return (f.anchor, f.reseeds) },

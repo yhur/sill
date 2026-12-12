@@ -3282,7 +3282,11 @@ package final class StreamCoordinator {
             stillCapture.start(width: width, height: height)
         } else if let filter {
             capture.onFrame = { pixelBuffer, pts in enc.encode(pixelBuffer, pts: pts) }
-            try await capture.start(filter: filter, width: width, height: height, fps: fps, showsCursor: false, sourceRect: sourceRect,
+            // This fork: `defaults write me.saffer.sill.mac cursorInPicture -bool true` draws the Mac's own pointer into
+            // the picture, for a device that shows it on an external display and draws no arrow there. Read at each
+            // capture start, never changed on a running stream (WindowCapture.start: that wedged it on macOS 27).
+            let cursorInPicture = UserDefaults.standard.bool(forKey: "cursorInPicture")
+            try await capture.start(filter: filter, width: width, height: height, fps: fps, showsCursor: cursorInPicture, sourceRect: sourceRect,
                                     scaleWords: CaptureScale.words(knob: captureScale, displayScale: displayScale))
         } else {
             syntheticCapture.onFrame = { pixelBuffer, pts in enc.encode(pixelBuffer, pts: pts) }

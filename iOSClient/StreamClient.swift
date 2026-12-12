@@ -450,6 +450,9 @@ final class StreamClient: ObservableObject {
     /// The last Viewport this session sent, so the local-cursor flag can be re-sent without
     /// re-measuring; nil once the session ends (`forgetViewport`). Main thread.
     var lastViewport: Viewport?
+    /// The last viewport the stream screen measured for its pane, before an external display's took its place
+    /// (ExternalPicture.viewport): what goes to the Mac again when the display goes (`resendPaneViewport`). Main thread.
+    var paneViewport: Viewport?
 
     // The Mac's sound (kind 43; docs/audio-plan.md §7.5, StreamClient+Audio.swift, AudioOutput).
     /// This device's mute, the Settings panel's Mute switch (right under Send Audio; off by default): local, remembered
@@ -1240,7 +1243,7 @@ final class StreamClient: ObservableObject {
         let center = NotificationCenter.default
         // A scene's notification counts only for this session's window (any, before it has one).
         let ours: (Notification) -> Bool = { [weak self] note in
-            guard let scene = note.object as? UIScene, let own = self?.displayView.window?.windowScene else { return true }
+            guard let scene = note.object as? UIScene, let own = self?.pictureScene else { return true }
             return scene === own
         }
         for name in [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
@@ -1275,7 +1278,7 @@ final class StreamClient: ObservableObject {
     /// This window's scene is in the foreground and active, or, while the picture is in no window, Sill is
     /// active. Main thread.
     private var sceneInFront: Bool {
-        if let scene = displayView.window?.windowScene { return scene.activationState == .foregroundActive }
+        if let scene = pictureScene { return scene.activationState == .foregroundActive }
         return UIApplication.shared.applicationState == .active
     }
 
@@ -3711,7 +3714,7 @@ final class StreamClient: ObservableObject {
     /// What Disconnect does first for the tile's picture (ConnectionList.freshPicture). Main thread.
     private func freshPictureOnLeaving() -> ConnectionList.FreshPicture {
         guard connected, videoSize != .zero, let macID = session?.macID else { return .stored }
-        let inFront = displayView.window?.windowScene?.activationState == .foregroundActive
+        let inFront = pictureScene?.activationState == .foregroundActive
         let takes = ConnectionList.takesPreview(style: connectionStyle, sceneActive: inFront, saved: savedMac(macID) != nil)
         let now = ProcessInfo.processInfo.systemUptime
         let decision = ConnectionList.freshPicture(takesPreview: takes, streaming: active != .none,
@@ -3891,7 +3894,7 @@ final class StreamClient: ObservableObject {
         // session lost or ended by the Mac gives the one kept.
         freshPictureWait = nil
         if connected, videoSize != .zero, let macID = session?.macID {
-            let inFront = displayView.window?.windowScene?.activationState == .foregroundActive
+            let inFront = pictureScene?.activationState == .foregroundActive
             if ConnectionList.takesPreview(style: connectionStyle, sceneActive: inFront, saved: savedMac(macID) != nil) {
                 takePreview(of: macID)
             } else {
@@ -4415,7 +4418,10 @@ final class StreamClient: ObservableObject {
     func renderPointer() {
         presence.follow(pointerFeed.current)
         let now = ProcessInfo.processInfo.systemUptime
-        onPointerChange?(presence.sprite(now: now))
+        // The picture on an external display: the Mac draws its own pointer into the picture there (its
+        // `cursorInPicture` setting, this fork's), so this device draws none over it, whatever moves the pointer
+        // (the pad, AssistiveTouch's mouse, the Mac's own trackpad).
+        onPointerChange?(ExternalPicture.shared.active ? nil : presence.sprite(now: now))
         // Q1's flip: one re-render when the trackpad's pointer is due to go. Never while the linger
         // is off (its end is then nil), and never again once that time has passed.
         lingerRender?.cancel()
@@ -4534,12 +4540,20 @@ final class StreamClient: ObservableObject {
         DispatchQueue.main.async { self.renderPointer() }
     }
 
+    /// Whether this session's picture is on an external display now (ExternalPicture.settle sets it). `queue` only.
+    var pictureOnExternalDisplay = false
+
     /// On `queue`: kind 26, where the Mac's pointer is while this device is not the one moving it.
     /// Judged here, where this device's input is sent and counted: stale when the Mac built it before
     /// reading this device's latest input (its `seen` below what SessionLink counted on this
     /// connection, or a coalesced move still waiting to go out); during a hand-over's carry-over, this
     /// device's own position reported back; else news, the pointer the Mac's (§3.3, §7.3).
     private func receivePointer(_ data: Data) {
+        // The picture on an external display (ExternalPicture): this device is the display's only controller, its
+        // trackpad the pointer's one driver, so the Mac's reports are not followed. Followed, they re-seeded the
+        // pad's cursor at every stroke, move and click from a position that came back off, and the cursor jumped
+        // and clicked beside where it showed (seen on an iPhone 15 Pro, iOS 27.2.1, on the Virtual Desktop).
+        if pictureOnExternalDisplay { return }
         guard let report = Wire.decode(MacPointer.self, from: data) else { return }
         let sentOnSession = link.inputsOnSession
         let movePending = pendingMove != nil

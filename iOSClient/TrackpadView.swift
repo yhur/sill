@@ -149,6 +149,7 @@ struct TrackpadView: UIViewRepresentable {
         // it performs needs no hop to the next runloop turn.
         uiView.onModifiersConsumed = onModifiersConsumed
         uiView.macTakesPinch = context.environment.macTakesPinch
+        uiView.thumbDragOnly = ExternalPicture.shared.active
     }
 }
 
@@ -270,6 +271,21 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     private let momentum = ScrollMomentum()
     /// True between a long press's start and the finger lifting: the button is down and moves drag.
     private var dragging = false
+    private weak var longPress: UILongPressGestureRecognizer?
+    private weak var pan: UIPanGestureRecognizer?
+    /// While the picture is on an external display (ExternalPicture) the phone is held as the display's trackpad, and a
+    /// finger that rests a moment before it moves is the rule, not a drag: a hold alone pressed the button and dragged
+    /// the Dock's icons, opening apps. There the drag is a laptop trackpad's instead (`ThumbDrag`): a thumb rests, a
+    /// second finger lands a moment later and drags, the thumb's lift lets go. Press and hold does nothing there.
+    var thumbDragOnly = false {
+        didSet {
+            guard thumbDragOnly != oldValue else { return }
+            longPress?.isEnabled = !thumbDragOnly
+            if !thumbDragOnly { thumb.cancel(self) }
+        }
+    }
+    /// The thumb-held drag's state (`thumbDragOnly`).
+    private var thumb = ThumbDrag()
     /// Modifier bits currently pressed down around a click, so the ups can mirror the downs.
     private var held: KeyModifiers = []
 
@@ -309,6 +325,7 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
         pan.maximumNumberOfTouches = 2
         pan.delegate = self
         addGestureRecognizer(pan)
+        self.pan = pan
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
         tap.numberOfTapsRequired = 1
@@ -328,6 +345,7 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
         longPress.numberOfTouchesRequired = 1
         longPress.delegate = self
         addGestureRecognizer(longPress)
+        self.longPress = longPress
 
         // Only counts: it never recognizes, takes no touch from anyone and delays nothing.
         fingerCounter.onCount = { [weak self] n in self?.onFingers(n) }
@@ -380,6 +398,14 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    /// A thumb-held drag (`ThumbDrag`) keeps the pan from beginning: a pan that begins takes the stroke's touches
+    /// from this view (`cancelsTouchesInView`), which then sees them cancelled, as if the thumb lifted. The drag let go
+    /// a few points in, and the pan scrolled the rest of the way.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === pan, thumb.claimedStroke { return false }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
 
     // MARK: - Pointer
 
@@ -452,7 +478,7 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
                 trackLast = convert(held, from: window)
             }
         case .changed:
-            guard trackerDriving else { return }
+            guard trackerDriving, !thumb.claimedStroke else { return }
             let location = tracker.location(in: self)
             if !trackLive {
                 guard hypot(location.x - trackLast.x, location.y - trackLast.y) > Self.trackSlop else { return }
@@ -478,6 +504,11 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     /// the tracker at touch-down.
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
         guard !strokes.silent else { return }
+        // A thumb-held drag moves the pointer itself (`ThumbDrag.moved`): no scroll, no pinch, no move from the pan.
+        if thumb.claimedStroke {
+            if scrolling { endScroll(momentumVelocity: nil) }
+            return
+        }
         if palm { strokeSilenced(); return }   // a scroll the palm had begun ends here, with no coast
         switch gesture.state {
         case .began:
@@ -603,6 +634,7 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
         let touches = handOn(.began, touches, event)
         guard !touches.isEmpty else { return }
         super.touchesBegan(touches, with: event)
+        if thumbDragOnly { thumb.began(touches, on: self, event: event) }
         let down = event?.touches(for: self)?
             .filter { $0.phase != .ended && $0.phase != .cancelled && isPads($0) }.count ?? 0
         // The first finger of a new stroke: carry on from wherever the pointer is now.
@@ -617,16 +649,19 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         let touches = handOn(.moved, touches, event)
         if !touches.isEmpty { super.touchesMoved(touches, with: event) }
+        if thumbDragOnly { thumb.moved(touches, on: self) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         let touches = handOn(.ended, touches, event)
         if !touches.isEmpty { super.touchesEnded(touches, with: event) }
+        if thumbDragOnly { thumb.ended(touches, on: self) }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         let touches = handOn(.cancelled, touches, event)
         if !touches.isEmpty { super.touchesCancelled(touches, with: event) }
+        if thumbDragOnly { thumb.ended(touches, on: self) }
     }
 
     override func didMoveToWindow() {
@@ -655,13 +690,13 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleTap() {
-        guard !strokes.silent, !palm else { return }
+        guard !strokes.silent, !palm, !thumb.claimedStroke else { return }
         click(down: .leftDown, up: .leftUp)
     }
 
     /// Two fingers is the right button, the way a Mac trackpad's secondary click works.
     @objc private func handleTwoFingerTap() {
-        guard !strokes.silent, !pinchedThisStroke, !palm else { return }
+        guard !strokes.silent, !pinchedThisStroke, !palm, !thumb.claimedStroke else { return }
         click(down: .rightDown, up: .rightUp)
     }
 
@@ -795,6 +830,24 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     // button goes down and up. `InputEvent.pointer` has nowhere to put a modifier, so each latched
     // modifier's own key (ctrl 0xE0, shift 0xE1, opt 0xE2, cmd 0xE3) is pressed before the click and
     // released after it, each event carrying the flags in force at that moment.
+
+    /// The thumb-held drag's button (`ThumbDrag`), as the press-and-hold drag's (`handleLongPress`).
+    fileprivate func thumbButton(down: Bool) {
+        dragging = down
+        clickHaptic.impactOccurred(intensity: down ? 1.0 : 0.5)
+        setPointer(cursor)
+        if down {
+            pressModifiers()
+            send(.pointer(.leftDown, x: cursor.x, y: cursor.y))
+        } else {
+            send(.pointer(.leftUp, x: cursor.x, y: cursor.y))
+            releaseModifiers()
+            consumeLatch()
+        }
+    }
+
+    /// The dragging finger's travel, as the tracker's.
+    fileprivate func thumbDragMove(dx: CGFloat, dy: CGFloat) { moveCursor(dx: dx, dy: dy) }
 
     private func pressModifiers() {
         held = latchedModifiers
@@ -1051,5 +1104,125 @@ extension EnvironmentValues {
     var macTakesPinch: Bool {
         get { self[MacTakesPinchKey.self] }
         set { self[MacTakesPinchKey.self] = newValue }
+    }
+}
+
+/// A laptop trackpad's drag on the phone held as an external display's trackpad (`TrackpadSurface.thumbDragOnly`): a
+/// thumb rests on the pad, a second finger lands at least `delay` later, and as one of them has moved `decide` points
+/// the stroke is judged (`isScroll`): the two moving together, about as far and the same way, are a two-finger scroll,
+/// which they are left to; anything else, the finger moving and the thumb at most rolling a little under it, is the
+/// drag: the left button goes down where the pointer is and the finger's travel drags, the thumb no longer looked at.
+/// Fingers seldom land together, so the landing's timing alone told a scroll from a drag badly. Lifting the dragging
+/// finger keeps the button down, and another finger carries on; lifting the thumb lets go.
+private struct ThumbDrag {
+    static let delay: TimeInterval = 0.1
+    static let slop: CGFloat = 12
+    /// How far the second finger moves before the stroke is judged: under the pan's own ~10 pt start, so a drag is
+    /// claimed before the pan would begin a scroll.
+    static let decide: CGFloat = 6
+
+    /// Two fingers' travel since the second landed: a scroll when the thumb went at least half as far as the finger and
+    /// within about 45° of its way; a thumb that rolls under a moving finger goes less far, and seldom the same way.
+    static func isScroll(thumb: CGVector, finger: CGVector) -> Bool {
+        let t = hypot(thumb.dx, thumb.dy), f = hypot(finger.dx, finger.dy)
+        guard t > 0, f > 0, t >= 0.5 * f else { return f == 0 && t > 0 }
+        let cos = (thumb.dx * finger.dx + thumb.dy * finger.dy) / (t * f)
+        return cos > 0.7
+    }
+
+    /// A second finger landed after the thumb, and nothing is decided yet.
+    private var pending = false
+    private var dragLanded: CGPoint = .zero
+    private var thumbAtLanding: CGPoint = .zero
+
+    private weak var thumbTouch: UITouch?
+    private var thumbLanded: CGPoint = .zero
+    private var thumbLandedAt: TimeInterval = 0
+    private var thumbStill = false
+    private weak var dragTouch: UITouch?
+    private var dragLast: CGPoint = .zero
+    /// The button is down for this stroke.
+    private(set) var holding = false
+    /// This stroke is the thumb's drag: from the button's press until every finger is up, nothing else of it counts
+    /// (no scroll, no pointer move from the tracker, no click from a tap or a two-finger tap).
+    private(set) var claimedStroke = false
+
+    mutating func began(_ touches: Set<UITouch>, on pad: TrackpadSurface, event: UIEvent?) {
+        let down = event?.touches(for: pad)?.filter { $0.phase != .ended && $0.phase != .cancelled } ?? touches
+        if down.count == touches.count, touches.count == 1, let touch = touches.first {
+            // A new stroke's first finger: the thumb, perhaps.
+            thumbTouch = touch
+            thumbLanded = touch.location(in: pad)
+            thumbLandedAt = touch.timestamp
+            thumbStill = true
+            claimedStroke = false
+            return
+        }
+        guard let thumbTouch, down.contains(thumbTouch), let finger = touches.first(where: { $0 !== thumbTouch }) else {
+            return
+        }
+        if holding {
+            // The thumb still holds the button: a finger landing again carries the drag on.
+            dragTouch = finger
+            dragLast = finger.location(in: pad)
+            return
+        }
+        guard down.count == 2, thumbStill, finger.timestamp - thumbLandedAt >= Self.delay else { return }
+        dragTouch = finger
+        dragLanded = finger.location(in: pad)
+        thumbAtLanding = thumbTouch.location(in: pad)
+        pending = true
+    }
+
+    mutating func moved(_ touches: Set<UITouch>, on pad: TrackpadSurface) {
+        if let thumbTouch, touches.contains(thumbTouch), !holding {
+            let at = thumbTouch.location(in: pad)
+            if hypot(at.x - thumbLanded.x, at.y - thumbLanded.y) > Self.slop { thumbStill = false }
+        }
+        if pending, let thumbTouch, let dragTouch {
+            let thumbAt = thumbTouch.location(in: pad)
+            let fingerAt = dragTouch.location(in: pad)
+            let thumbWent = CGVector(dx: thumbAt.x - thumbAtLanding.x, dy: thumbAt.y - thumbAtLanding.y)
+            let fingerWent = CGVector(dx: fingerAt.x - dragLanded.x, dy: fingerAt.y - dragLanded.y)
+            guard max(hypot(thumbWent.dx, thumbWent.dy), hypot(fingerWent.dx, fingerWent.dy)) > Self.decide else { return }
+            if Self.isScroll(thumb: thumbWent, finger: fingerWent) {
+                // Moving together: a scroll, the pan's.
+                pending = false
+                self.dragTouch = nil
+                return
+            }
+            // The finger moved and the thumb at most rolled: the drag. Its first points go too.
+            pending = false
+            holding = true
+            claimedStroke = true
+            pad.thumbButton(down: true)
+            dragLast = dragLanded
+        }
+        guard holding, let dragTouch, touches.contains(dragTouch) else { return }
+        let at = dragTouch.location(in: pad)
+        let dx = at.x - dragLast.x, dy = at.y - dragLast.y
+        dragLast = at
+        if dx != 0 || dy != 0 { pad.thumbDragMove(dx: dx, dy: dy) }
+    }
+
+    mutating func ended(_ touches: Set<UITouch>, on pad: TrackpadSurface) {
+        if let dragTouch, touches.contains(dragTouch) { self.dragTouch = nil; pending = false }
+        if let thumbTouch, touches.contains(thumbTouch) {
+            if holding { holding = false; pad.thumbButton(down: false) }
+            self.thumbTouch = nil
+            thumbStill = false
+        }
+        // Every finger up: the next stroke starts clean.
+        if thumbTouch == nil, dragTouch == nil, !holding { claimedStroke = false }
+    }
+
+    /// Thumb drags turned off (the picture back on the device) mid-drag: the button comes up.
+    mutating func cancel(_ pad: TrackpadSurface) {
+        if holding { holding = false; pad.thumbButton(down: false) }
+        thumbTouch = nil
+        dragTouch = nil
+        thumbStill = false
+        claimedStroke = false
+        pending = false
     }
 }

@@ -21,6 +21,12 @@ extension StreamClient {
     func sendViewport(_ v: Viewport) {
         guard var v = ViewportBounds.held(v) else { return }
         if v.localCursor == nil { v.localCursor = localCursorState.wanted }
+        // The pane's own viewport, measured by the stream screen (it never names a screen), is kept for when an
+        // external display stops showing the picture; a re-send of one already sent (the pointer flag's) only
+        // updates its flag.
+        if v.screen == nil { paneViewport = v } else { paneViewport?.localCursor = v.localCursor }
+        // While an external display shows the picture, the Mac sizes to the display, not the pane (ExternalPicture).
+        v = ExternalPicture.shared.viewport(v, for: self)
         // The screen the picture is on (2026-11-25): a Mac makes an iPhone's Virtual Desktop pixel for pixel from it.
         if v.screen == nil { v.screen = Self.screenFacts().flatMap { ViewportBounds.screen($0) } }
         // While the picture shows only in Picture in Picture (#291), a layout iOS makes for its snapshots
@@ -84,6 +90,17 @@ extension StreamClient {
         localCursorState.pending = nil
         lastViewport = nil
         viewportHeld = nil
+        paneViewport = nil
+    }
+
+    /// The picture moved to an external display or back (ExternalPicture.settle), or the display changed: the Mac
+    /// gets the viewport that fits where the picture is now, from the pane's last one. Nothing before the stream
+    /// screen has measured its pane, or without a connection. Main thread.
+    func resendPaneViewport() {
+        guard connected, var v = paneViewport else { return }
+        v.screen = nil
+        v.localCursor = nil
+        sendViewport(v)
     }
 
     /// The rate the host should stream at for this device: the panel's ceiling (120 on ProMotion
@@ -105,6 +122,7 @@ extension StreamClient {
     /// those pixels. Nil before a scene is connected.
     static func screenFacts() -> ViewportScreen? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role != .windowExternalDisplayNonInteractive }   // the external display's (ExternalPicture)
         guard let screen = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen else { return nil }
         let px = screen.nativeBounds.size
         return ViewportScreen(pixelWidth: Int(px.width.rounded()), pixelHeight: Int(px.height.rounded()), scale: Double(screen.scale),
@@ -125,6 +143,7 @@ extension StreamClient {
         if forced > 0 { return forced }
         #endif
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role != .windowExternalDisplayNonInteractive }   // the external display's (ExternalPicture)
         // `connectedScenes` is unordered: prefer the scene the user is looking at.
         let screen = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen
         return max(30, screen?.maximumFramesPerSecond ?? 60)

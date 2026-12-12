@@ -74,5 +74,25 @@
 	<!-- Save to Photos (PhotoSaver): add-only access, never read access, asked the first time. -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Sill saves photos and videos from your Mac to your library.</string>
+	<!-- An external display (docs/steps/2026-12-10-ipad-external-display.md): iOS mirrors the screen unless the app
+	     declares this role, so it gets Sill's own scene (ExternalDisplaySceneDelegate), the picture full screen at
+	     the display's shape. SillAppDelegate names the same delegate; SwiftUI keeps Sill's own windows. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>External Display</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>

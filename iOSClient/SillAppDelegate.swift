@@ -10,6 +10,30 @@ import UIKit
 /// nothing says which window's session the bar's choices would reach), or when the window's session
 /// has no menus.
 final class SillAppDelegate: UIResponder, UIApplicationDelegate {
+    /// From iOS 27 an external display's scene comes only to an app that registered a scene accessory for it
+    /// (ExternalPicture.watchScenes); before, it came by itself.
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        ExternalPicture.shared.watchScenes()
+        return true
+    }
+
+    /// An external display that the device would only mirror gets a scene of Sill's own, which shows the picture full
+    /// screen at the display's shape (ExternalPicture). Every other scene, Sill's windows among them, gets a plain
+    /// configuration, which SwiftUI fills in for its WindowGroup.
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if connectingSceneSession.role == .windowExternalDisplayNonInteractive, ExternalPicture.enabled {
+            let configuration = UISceneConfiguration(name: "External Display", sessionRole: connectingSceneSession.role)
+            configuration.delegateClass = ExternalDisplaySceneDelegate.self
+            return configuration
+        }
+        // A fresh configuration with no delegate class, as SwiftUI expects from an adaptor: SwiftUI puts its own
+        // scene delegate in. Handing back `connectingSceneSession.configuration`, which already names SwiftUI's
+        // delegate, made that delegate wrap itself, and `responds(to:)` recursed until the stack ran out at launch.
+        return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+    }
+
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
         guard builder.system == .main else { return }

@@ -520,17 +520,20 @@ struct StreamView: UIViewRepresentable {
     /// The picture's zoom, which the sprite counters (`HEVCDisplayView.setZoom`).
     var zoom = StreamZoom()
 
-    /// Hosts the client's single display view. SwiftUI may build the new layout's host before it
-    /// dismantles the old one, so detach the view from wherever it was first.
-    func makeUIView(context: Context) -> HEVCDisplayView {
+    /// Hosts the client's single display view, in a holder of its own (PictureHolderView): SwiftUI may build the new
+    /// layout's host before it dismantles the old one, and while an external display shows the picture
+    /// (ExternalPicture) the view lives in the display's window and the holder shows the picture's outline instead.
+    /// ExternalPicture puts the view where it belongs: in the newest holder, or on the display.
+    func makeUIView(context: Context) -> PictureHolderView {
+        let holder = PictureHolderView(client: client)
         let view = client.displayView
-        view.removeFromSuperview()
         #if DEBUG
         view.attachDiagnostics(to: client)
         #endif
         wirePointer(view)
         view.setZoom(zoom)
-        return view
+        ExternalPicture.shared.register(client: client, pane: holder)
+        return holder
     }
 
     /// Connects the client's pointer to the sprite, with no SwiftUI in between (a re-render per move
@@ -551,7 +554,10 @@ struct StreamView: UIViewRepresentable {
         client.renderPointer()
     }
 
-    func updateUIView(_ uiView: HEVCDisplayView, context: Context) { uiView.setZoom(zoom) }
+    func updateUIView(_ uiView: PictureHolderView, context: Context) {
+        // On the external display the picture is never zoomed (ExternalPicture.settle): the sprite keeps 1×.
+        if !ExternalPicture.shared.onDisplay { client.displayView.setZoom(zoom) }
+    }
 }
 
 // MARK: - The picture's zoom
@@ -608,6 +614,7 @@ struct ZoomedStreamView: View {
     /// The streamed frame's pixel size (StreamClient.videoSize, which the stream screen reads).
     var videoSize: CGSize = .zero
     @Environment(\.displayScale) private var displayScale
+    @ObservedObject private var external = ExternalPicture.shared
 
     var body: some View {
         GeometryReader { pane in
@@ -619,6 +626,8 @@ struct ZoomedStreamView: View {
                 .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
         }
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { zoom.paneResized(to: $0) }
+        // The picture moved to an external display (ExternalPicture): the pane's outline shows the whole picture.
+        .onChange(of: external.active) { _, onDisplay in if onDisplay { zoom.reset() } }
         .scaleEffect(zoom.zoom.scale)
         .offset(zoom.zoom.offset)
         // Drawn past the pane when zoomed, and a clip does not clip hit testing: never a touch's target
