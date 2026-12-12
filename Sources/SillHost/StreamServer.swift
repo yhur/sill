@@ -180,23 +180,8 @@ final class StreamServer {
         var imageBusy: Bool { pendingImage != nil || imageBytesInFlight > 0 }
         /// Since when an image has waited for it or crossed it without a break (ClipboardPolicy.imageStalls).
         var imageSince: TimeInterval?
-        /// The bytes of its kinds 34 and 49 handed to FileHub and not dealt with yet (`onFileMessage`): past
-        /// `fileBacklog` its receive loop waits for the hub, so a device that ignores its window (FileFlow)
-        /// holds no more than that of this Mac's memory, and a slow volume slows only its own sender.
-        var filesQueued = 0
-        var readPaused = false
-        /// Its hello said it takes files from the Mac (`Hello.files`; docs/files-plan.md §5.1): FileHub may offer
-        /// it files and answer its pick. Read by the coordinator through the hello itself.
-        var takesFiles = false
-        /// One part of a file of the Mac's on its way to it (kind 34, from FileHub): it waits here, never more
-        /// than one, until the connection holds little and the picture needs nothing (`pumpFileSlot`).
-        var fileSlot: Data?
         init(_ c: NWConnection) { connection = c }
     }
-
-    /// How much of one device's files may wait for FileHub before its receive loop waits too: four times
-    /// the largest window a well-behaved device keeps (FileFlow.homeIdle), so one never meets it.
-    static let fileBacklog = 4 * FileFlow.homeIdle
 
     /// The network queue: both doors, their connections, the verify blocks and the timers.
     let queue: DispatchQueue
@@ -217,14 +202,6 @@ final class StreamServer {
     /// A message from a client (selectSource, launchApp), with the lock's reading as it arrived (the
     /// gate's, LockPolicy.restrictive). Called on the network queue.
     var onMessage: ((StreamMessage, NWConnection, LockPolicy.Reading) -> Void)?
-    /// Kinds 34 and 49 from a client (FileHub, docs/files-plan.md §7.2), with the lock's reading as they
-    /// arrived, never through `onMessage`; the last argument is called once the message is dealt with (on
-    /// any queue). Nil (the harnesses): they go to `onMessage`, which ignores them. Called on the network queue.
-    var onFileMessage: ((StreamMessage, NWConnection, LockPolicy.Reading, @escaping () -> Void) -> Void)?
-    /// A part of the Mac's own file that `sendFilePart` held was handed to the device's connection: FileHub reads
-    /// the next. Never while one waits, so at most one part of a file is ever in Sill's own queue for a device.
-    /// Called on the network queue.
-    var onFileRoom: ((NWConnection) -> Void)?
     /// A locked Mac (LockPolicy, docs/locked-mac-plan.md): SessionLock's gate, set before `start()`. From
     /// the moment it reads locked, the server sends no picture of the Mac but its placeholder, no thumbnail,
     /// icon, app list, sound, clipboard, pointer or cursor shape (`LockPolicy.withheld`), whatever the main
@@ -1369,7 +1346,6 @@ final class StreamServer {
         // The Mac's sound goes only to a device that said it plays a codec this host makes.
         client.audioCodec = AudioCodec.choose(offered: hello.audio)
         client.viewsOffConsole = (hello.offConsoleView ?? 0) >= LockedMac.viewGeneration
-        client.takesFiles = (hello.files ?? 0) >= FilePolicy.deviceTakes
         updateAudioListeners()
         onClientHello?(c, hello)
     }
@@ -1425,8 +1401,6 @@ final class StreamServer {
             client.takenThisSecond = 0
             if let verdict = client.judge.close(second) { onClientLinkChanged?(client.connection, verdict) }
             guard !client.evicted else { continue }
-            // A part of the Mac's file that waits: the frames' quiet (FileFlow.keyframeWait) is only seen here.
-            if client.fileSlot != nil { pumpFileSlot(client) }
             let silent = now - client.lastHeardAt
             if client.pendingImage != nil { pumpImage(client) }      // a backstop: each message taken also looks
             // An image that neither starts nor crosses (a device that pings and takes nothing): dropped as not
@@ -1522,21 +1496,6 @@ final class StreamServer {
         heardLock.lock(); heardAt[id] = now; heardLock.unlock()
     }
 
-    /// Input (kind 8) from the registered client `id`, by the repeat's clock: while the person uses the stream
-    /// the Mac's files to that device go in a smaller window (FileFlow.active, FileHub).
-    private var inputAt: [ObjectIdentifier: Double] = [:]
-    private func inputHeard(_ id: ObjectIdentifier) {
-        let now = ProcessInfo.processInfo.systemUptime
-        heardLock.lock(); inputAt[id] = now; heardLock.unlock()
-    }
-
-    /// When the registered client `id` last sent input (kind 8), by the repeat's clock; nil for none. From any
-    /// thread.
-    func lastInput(from id: ObjectIdentifier) -> Double? {
-        heardLock.lock(); defer { heardLock.unlock() }
-        return inputAt[id]
-    }
-
     /// When the registered client `id` was last heard from, by the repeat's clock; nil for one that
     /// is not registered (it left, or is not admitted yet). From any thread.
     func lastHeard(from id: ObjectIdentifier) -> Double? {
@@ -1548,7 +1507,7 @@ final class StreamServer {
     /// connection that was never registered (refused, or failed before it was ready) leaves no line.
     private func unregister(_ id: ObjectIdentifier) {
         guard let client = clients.removeValue(forKey: id) else { return }
-        heardLock.lock(); heardAt[id] = nil; inputAt[id] = nil; heardLock.unlock()
+        heardLock.lock(); heardAt[id] = nil; heardLock.unlock()
         pointerWatch?.clientLeft(id)
         print("Client left: \(client.connection.endpoint)")
         let now = Date().timeIntervalSince1970
@@ -1614,80 +1573,6 @@ final class StreamServer {
             if lockGate.withholds(kind) { withheld(kind, for: ObjectIdentifier(connection)); return }   // a locked Mac (LockPolicy)
             send(data, to: client)
         }
-    }
-
-    /// A transfer's message to one device (kind 49, from FileHub on `sill.files`), skipped without a word
-    /// once the device is gone. While the gate withholds files (a locked Mac, the off-console view) only a
-    /// refusal or a cancel goes (LockPolicy.passesLocked), so a device hears at once why its transfer
-    /// stopped. Thread-safe.
-    func sendFileMessage(_ t: FileTransfer, to connection: NWConnection) {
-        guard let payload = t.payload else { return }
-        let data = StreamMessage(kind: .fileTransfer, timestamp: Date().timeIntervalSince1970, isKeyframe: false, payload: payload).serialized()
-        let passes = LockPolicy.passesLocked(t)
-        queue.async { [self] in
-            guard let client = clients[ObjectIdentifier(connection)], client.connection.state == .ready else { return }
-            if !passes, lockGate.withholds(.fileTransfer) { withheld(.fileTransfer, for: ObjectIdentifier(connection)); return }
-            send(data, to: client)
-        }
-    }
-
-    // MARK: The Mac's files to a device (kind 34; docs/files-plan.md §6.3 and §7.2)
-    //
-    // A send path of its own, as the sound's: never in `inflight`, `inflightFrames` or the drain eviction, which
-    // stay the picture's; counted in `pendingBytes` and, once taken, in `takenThisSecond`, so each device's link
-    // judge sees the link carry it. FileHub hands one part at a time (`sendFilePart`); it waits in the device's
-    // slot until FileFlow.hostMaySend says the picture needs nothing of the link (the connection holds no more
-    // than 64 KiB, no keyframe is wanted while frames go, none is on its way), is handed to the connection, and
-    // only then does FileHub hear `onFileRoom` and read the next. So a frame queues behind at most one part in
-    // Sill's own queue, a keyframe behind none, and the acknowledgement window (FileSender) bounds the rest. A
-    // transfer's kind 49s go through `sendFileMessage`, after the part before them (FileHub waits for the room).
-
-    /// When a frame last went to any device (systemUptime); nil before the first. On `queue`.
-    private var lastFrameAt: Double?
-
-    /// One part (a whole kind 34) of the Mac's file to `connection`, from FileHub on `sill.files`: into its slot,
-    /// and on as soon as the link allows. Dropped without a word when the device is gone, its slot is full
-    /// (FileHub never does that), or the Mac reads locked (the gate withholds kind 34; the lock stops the
-    /// transfer anyway). Thread-safe.
-    func sendFilePart(_ data: Data, to connection: NWConnection) {
-        queue.async { [self] in
-            guard let client = clients[ObjectIdentifier(connection)], client.connection.state == .ready, client.fileSlot == nil else { return }
-            client.fileSlot = data
-            pumpFileSlot(client)
-        }
-    }
-
-    /// On `queue`: the slot's part handed to the connection when the link allows (FileFlow.hostMaySend), then
-    /// FileHub told there is room.
-    private func pumpFileSlot(_ client: Client) {
-        guard let data = client.fileSlot else { return }
-        if lockGate.withholds(.fileChunk) {
-            client.fileSlot = nil
-            withheld(.fileChunk, for: ObjectIdentifier(client.connection))
-            return
-        }
-        let since = lastFrameAt.map { ProcessInfo.processInfo.systemUptime - $0 }
-        guard client.connection.state == .ready,
-              FileFlow.hostMaySend(pendingBytes: client.pendingBytes, needsKeyframe: client.needsKeyframe,
-                                   keyframesInFlight: client.keyframesInFlight.count, sinceFrame: since) else { return }
-        client.fileSlot = nil
-        client.lastSentAt = Date().timeIntervalSince1970
-        client.pendingBytes += data.count
-        client.connection.send(content: data, completion: .contentProcessed { [weak self, weak client] _ in
-            guard let client else { return }
-            client.pendingBytes -= data.count
-            client.takenThisSecond += data.count
-            if !client.route.isRemote {
-                client.homePacing.bytesTaken(pendingBytes: client.pendingBytes)
-                if client.oldestUnackedFrameAt != nil {
-                    client.oldestUnackedFrameAt = (client.inflightFrames <= 0 && client.pendingBytes <= 0)
-                        ? nil : Date().timeIntervalSince1970
-                }
-            }
-            if client.fileSlot != nil { self?.pumpFileSlot(client) }
-        })
-        Stats.shared.bump("file.sent")
-        onFileRoom?(client.connection)
     }
 
     /// A window list in two forms (StreamCoordinator.listMessages; docs/off-console-plan.md): the off-console
@@ -1770,7 +1655,6 @@ final class StreamServer {
                 // kind 26's `seen` carries (the device counts both, SessionLink) and the pointer.
                 if header.kind == .input || header.kind == .pen {
                     self.lastInputAt = Date().timeIntervalSince1970
-                    self.inputHeard(ObjectIdentifier(c))
                     if self.tickTimer == nil { self.updateTicking() }
                     // This device moves the Mac's pointer now. The count and the controller change
                     // in the same queue turn as every sample, so no kind 26 carries the new count
@@ -1828,13 +1712,9 @@ final class StreamServer {
                     }
                 } else if header.kind == .pairingWanted && client.route.isRemote {
                     // "Show your pairing code" comes only from a device near the Mac: ignored here.
-                } else if header.kind == .fileChunk || header.kind == .fileTransfer, let onFile = self.onFileMessage {
-                    // Files (FileHub): off this queue at once; the loop reads on unless too much of them waits.
-                    let size = payload.count
-                    client.filesQueued += size
-                    onFile(StreamMessage(kind: header.kind, timestamp: header.timestamp, isKeyframe: header.isKeyframe, payload: payload),
-                           c, arrived) { self.fileHandled(client, size) }
-                    if client.filesQueued > Self.fileBacklog { client.readPaused = true; return }
+                } else if header.kind == .fileChunk || header.kind == .fileTransfer {
+                    // Files (kinds 34 and 49) are cut from this fork: its lists say `files` 0, so no device
+                    // should send them; one that does is ignored.
                 } else {
                     self.onMessage?(StreamMessage(kind: header.kind, timestamp: header.timestamp, isKeyframe: header.isKeyframe, payload: payload), c, arrived)
                 }
@@ -1885,17 +1765,6 @@ final class StreamServer {
             } else {
                 self.readPayload(client, length: length, into: into, deliver: deliver)
             }
-        }
-    }
-
-    /// FileHub dealt with `size` bytes of `client`'s files: a loop waiting for it reads on once half the
-    /// backlog is left. Any queue.
-    private func fileHandled(_ client: Client, _ size: Int) {
-        queue.async { [self] in
-            client.filesQueued -= size
-            guard client.readPaused, client.filesQueued <= Self.fileBacklog / 2 else { return }
-            client.readPaused = false
-            if clients[ObjectIdentifier(client.connection)] === client { receiveLoop(client) }
         }
     }
 
@@ -2180,7 +2049,6 @@ final class StreamServer {
             client.pendingBytes -= data.count
             client.takenThisSecond += data.count
             if client.pendingImage != nil { self?.pumpImage(client) }
-            if client.fileSlot != nil { self?.pumpFileSlot(client) }
             if !remote {
                 client.homePacing.bytesTaken(pendingBytes: client.pendingBytes)
                 if client.oldestUnackedFrameAt != nil {
@@ -2350,7 +2218,6 @@ final class StreamServer {
         if isFrame {
             client.inflightFrames += 1
             if client.oldestUnackedFrameAt == nil { client.oldestUnackedFrameAt = now }
-            lastFrameAt = ProcessInfo.processInfo.systemUptime
             client.frameTimes.handed(at: ProcessInfo.processInfo.systemUptime, keyframe: isKeyframe)
         }
         client.connection.send(content: data, completion: .contentProcessed { [weak self, weak client] error in
@@ -2359,7 +2226,6 @@ final class StreamServer {
             if error == nil { client.lastProgressAt = Date().timeIntervalSince1970 } else { client.sendFailed = true }
             client.pendingBytes -= data.count
             client.takenThisSecond += data.count
-            if client.fileSlot != nil { self?.pumpFileSlot(client) }
             if remote {
                 if let seq = keyframeSeq, let i = client.keyframesInFlight.firstIndex(where: { $0.seq == seq }) {
                     client.keyframeBytesInFlight -= client.keyframesInFlight.remove(at: i).bytes

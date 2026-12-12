@@ -43,3 +43,28 @@ Verified: iOS Debug and Release build for generic iOS (no errors; one warning in
 pointer-presence, privacy, full-screen, clipboard, settings-pane, duo, hardware-keyboard, touch-hold pass;
 repo-rules passes once the three check folders' deletions are in git's index (it reads `git ls-files`).
 Broken, not fixed: `Scripts/harness-photos.sh` (it photographs the cut harness) and `Scripts/recording-check/`.
+
+## Stage 2: files, both sides
+
+Deleted, iOS (with their four pbxproj entries each): DeviceFiles, FileChip, FilesCopy+Device, StreamClient+Files,
+FilePickers, SillDocuments, PhotoSaver; both Info.plists lost CFBundleDocumentTypes, LSSupportsOpeningDocumentsInPlace,
+UIFileSharingEnabled and NSPhotoLibraryAddUsageDescription. StreamClient lost the transfers' state, the sender, the
+moves a transfer held (`filesMovesResume`) and the session end's `filesSessionEnded`; kinds 34 and 49 are received
+and ignored. The hello no longer says `files`, so a Mac offers this device none. The Settings panel lost the Files
+and receiving rows and the pickers, StreamScreen the file chip (the clipboard chip keeps `StreamPanelKey`), the
+connect screen the shared file's line, SillApp the outbox and inbox clean-up, and `handleOpenURL` the file URL.
+DeviceIdlePolicy's `transfer` gets nil. SessionLink's file lane (`sendFile`, `onRoom`) stays, without a caller, as
+the fence check compiles it.
+
+Deleted, Mac: FileHub, FileStore, and `Scripts/files-check/`. StreamCoordinator lost the hub, its context, the test
+hooks (SILL_TEST_FILES_*, also gone from TestHooks' list) and every call; a host with an identity still sends
+`files` 0 in its lists (the switch off), so an older device shows nothing of files rather than "update your Mac".
+StreamServer lost the per-client file slots, the backlog, `sendFileMessage`, `sendFilePart`, the input clock that
+only paced files (`lastInput(from:)`), and ignores incoming kinds 34 and 49. HostStatus lost `fileTransfers`,
+AppModel its App Nap hold for files, Sill.app's Settings the Files section (and DebugHooks its photos), the CLI
+`--no-files`. Kept, unused: HostConfig's `shareFiles` and `filesFolder` (and their defaults keys, SillSetAfter's
+`shareFiles`), DisplayWake's `.files` and LockPolicy's `.files` cases and withholding (their checks pin them),
+RemovableVolumesPermission (the Apps list uses it), StreamProtocol's Files.swift and FilePolicy.swift (the wire's
+types; kind numbers stay reserved), PrivacyInfo.xcprivacy's disk-space reasons.
+
+Checks deleted: file-hub, file-store, device-files, files.

@@ -524,26 +524,11 @@ package final class StreamCoordinator {
     /// subscribed, while Share clipboard with devices (`HostConfig.shareClipboard`) is on. Looks at
     /// nothing while nobody subscribes.
     let clipboard: HostClipboard
-    /// Files from devices (kinds 34 and 49, FileHub; docs/files-plan.md): every transfer on its own queue,
-    /// `sill.files`. The main actor pushes what it knows (`pushFilesContext`) and stops a device's transfer
-    /// when it leaves or is cut off, and every transfer when the Mac locks.
-    let files: FileHub
-    /// This host has an identity (Sill.app, SillHost --pairing or --remote): only then does it take files,
-    /// which come only from a paired device; the CLI's plain door says nothing of files.
+    /// This host has an identity (Sill.app, SillHost --pairing or --remote): its lists say `files` 0 (Share files
+    /// off), as a Mac with the switch off would, so an older device shows nothing of files rather than an update.
+    /// Files are cut from this fork (docs/steps/2026-12-13-desktop-only.md, Stage 2): it takes and gives none, and
+    /// ignores kinds 34 and 49.
     private let filesIdentity: Bool
-    /// A synthetic host's own folder for files (never ~/Downloads), or SILL_TEST_FILES_DIR's on a test host.
-    private let filesTestFolder: URL?
-    /// What `files` was last told.
-    private var filesContext: FileHub.Context?
-    /// The devices whose hello says they take files from the Mac (Hello.files; docs/files-plan.md §5.1).
-    private var filesTakers = Set<ObjectIdentifier>()
-    /// TEST ONLY (a test host): SILL_TEST_FILES_PICK's files, which answer a device's pick with no Open panel (the
-    /// list then says `files` 2), and SILL_TEST_FILES_OFFER's, offered on cue as Sill's menu would.
-    private let filesTestPick: [URL]?
-    private let filesTestOffer: (seconds: Double, urls: [URL])?
-    /// This host gives files to a device that asks (`WindowList.files` 2). Only a test host's TEST ONLY choice so far:
-    /// Sill.app's Open panel, shown in the stream, comes with the catalog's exception for it (docs/files-plan.md §7.5).
-    private var filesGives: Bool { filesTestPick != nil }
     /// The Mac's sound (kind 43, AudioPipeline): the sound of what streams, to the devices that play
     /// it, while Send Audio is on. It follows the source from `active`'s didSet, as the pointer and
     /// the menus do, so the picture always starts first, and nothing of it waits on the picture or the
@@ -626,16 +611,10 @@ package final class StreamCoordinator {
         firewallHook = firewallTest.hook
         firewallPaths = FirewallRule.paths(executable: FirewallCheck.executablePath())
         desktopStartsToFail = desktopFail.count
-        // Files (FileHub): a synthetic host keeps them in a folder of its own; the TEST ONLY hooks on a test host.
-        let fileHooks = FileHub.testHooks(testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
-                                          synthetic: synthetic, environment: env)
-        filesTestFolder = fileHooks.folder
-        filesTestPick = fileHooks.pick
-        filesTestOffer = fileHooks.offer
         filesIdentity = remote?.identity != nil
         testHookLines = [path.line, software.line, inputLog.line, userActive.line, keyframeIgnore.line, desktopFail.line,
                          noScreen.line, firewallTest.line, displayAsleep.line, displaysHook.line, testHeadless.line,
-                         guardHook.line, penClock.line].compactMap { $0 } + vdHook.lines + [vdSteps.line, encoderHook.line, appsHook.line].compactMap { $0 } + fileHooks.lines
+                         guardHook.line, penClock.line].compactMap { $0 } + vdHook.lines + [vdSteps.line, encoderHook.line, appsHook.line].compactMap { $0 }
         status = HostStatus()
         privacy = PrivacyLock(on: config.lockAfterSession, sleeps: config.lockSleepsDisplay, onlyAway: config.lockOnlyAfterAway,
                               spares: Self.sparesUnlockHere(config), wait: config.lockWait.seconds,
@@ -670,12 +649,6 @@ package final class StreamCoordinator {
         // A synthetic host shares a pasteboard of its own, never this Mac's clipboard.
         clipboard = HostClipboard(server: server, enabled: config.shareClipboard, images: config.shareClipboardImages,
                                   launchID: launch, synthetic: synthetic)
-        let fileServer = server
-        files = FileHub(gate: SessionLock.shared.gate, folder: fileHooks.folder ?? Self.filesFolder(config),
-                        testLog: fileHooks.log, testFree: fileHooks.free,
-                        send: { t, c in fileServer.sendFileMessage(t, to: c) },
-                        sendPart: { data, c in fileServer.sendFilePart(data, to: c) },
-                        lastInput: { c in fileServer.lastInput(from: ObjectIdentifier(c)) })
         let hook = Self.testMenuHook(synthetic: synthetic)
         testMenuPID = hook.pid
         testMenuLine = hook.line
@@ -879,9 +852,6 @@ package final class StreamCoordinator {
                 if self.flipWait == id { self.flipWait = nil }
                 self.menus.clientLeft(connection)
                 self.clipboard.clientLeft(connection)
-                self.files.stop(connection: id, .lost, tellPeer: false)     // its partial files deleted
-                self.filesTakers.remove(id)
-                self.pushFilesContext()
                 self.displayWake.forget(id)
                 // Its keys go up, and its buttons when the Mac no longer served it (`revoked`, read before
                 // it is forgotten below). Its input still held for an activation is judged as a departed
@@ -961,30 +931,6 @@ package final class StreamCoordinator {
         server.onMessage = { [weak self] message, connection, arrived in
             Task { @MainActor in await self?.handle(message, from: connection, arrived: arrived) }
         }
-        // Files go from the network queue straight to their own (FileHub), with the reading as they arrived.
-        server.onFileMessage = { [files] message, connection, arrived, done in
-            files.received(message, from: connection, arrived: arrived, done: done)
-        }
-        // A part of the Mac's file went to a device's connection: the next is read (FileHub, on its queue).
-        server.onFileRoom = { [files] connection in files.room(connection) }
-        // A device's pick (its Get Files): the Open panel. A test host answers it with SILL_TEST_FILES_PICK's files.
-        files.onPick = { [weak self] id, transfer in
-            Task { @MainActor in
-                guard let self, let connection = self.connections[id] else { return }
-                self.filesPicked(connection, transfer: transfer)
-            }
-        }
-        // Transfers running: the snapshot says how many, so Sill.app keeps the Mac awake meanwhile.
-        files.onRunning = { [weak self] count in
-            Task { @MainActor in self?.status.update { $0.fileTransfers = count } }
-        }
-        // A device's offer is a person at it: the display wakes as for a tap (DisplayWake).
-        files.onOffer = { [weak self] id in
-            Task { @MainActor in
-                guard let self, let connection = self.connections[id] else { return }
-                self.deviceActive(.files, connection)
-            }
-        }
         catalog.onWindowsChanged = { [weak self] infos in
             Task { @MainActor in await self?.windowsChanged(infos) }
         }
@@ -1050,10 +996,6 @@ package final class StreamCoordinator {
                     guard let self, let view = self.listMessages().view else { return }
                     self.server.send(view, to: connection)
                 }
-            }
-            // Files from the Mac go only to a device whose hello takes them (FileHub, docs/files-plan.md §5.1).
-            if (hello.files ?? 0) >= FilePolicy.deviceTakes {
-                Task { @MainActor in self?.filesHello(id) }
             }
             let name = SafeText.label(hello.device ?? "")
             guard !name.isEmpty else { return }
@@ -1303,12 +1245,8 @@ package final class StreamCoordinator {
         // Darken this Mac's screen, at once too: off lifts the black now.
         darken.switched(new)
         guard new != target else { return false }
-        let filesWere = target.shareFiles
         pendingConfig = new
         publishSettings()
-        // Share files with devices, at once: off stops every transfer (FileHub), and the lists say files 0 or 1.
-        if new.shareFiles != filesWere { broadcastList() }
-        pushFilesContext()
         Task { @MainActor in await self.applyPending() }   // a burst before it runs is one restart
         return true
     }
@@ -1786,7 +1724,6 @@ package final class StreamCoordinator {
     /// change publishes, and each connection's state carries its own.
     private func linkChanged(_ id: ObjectIdentifier, _ v: LinkJudge.Verdict) {
         guard routes[id] != nil else { return }       // gone meanwhile
-        defer { pushFilesContext() }                  // the Mac's files to it go in a smaller window while it is behind
         let device = status.snapshot.devices.first { $0.id == id }
         let who = device?.name ?? device?.endpoint ?? "a device"
         switch v.state {
@@ -2273,7 +2210,6 @@ package final class StreamCoordinator {
             pendingLaunch = nil              // a launch asked for before the lock picks nothing now
             _ = desktopLaunches.clear()      // nor moves a window onto the Virtual Desktop
             injector.stopRepeating()         // a held key repeats no more
-            files.stopAll(.locked, tellPeer: true)   // every transfer, its partial files deleted
         }
         // Off console (another user, or the login window, on the screen): Sill's own Desktop display goes at once
         // (LockPolicy.makesDesktopDisplay: never off console).
@@ -3434,8 +3370,6 @@ package final class StreamCoordinator {
 
     private func markRevoked(_ id: ObjectIdentifier) {
         guard revoked.insert(id).inserted else { return }
-        // Its transfer stops, its partial files deleted (docs/files-plan.md §11).
-        files.stop(connection: id, .notPaired, tellPeer: true)
         // A menu choice or fetch of it still waiting for its turn is neither made nor read.
         menus.clientRevoked(id)
         // TEST ONLY (SILL_TEST_INPUT_LOG, a synthetic host): where its input stops landing, so a test
@@ -4410,7 +4344,6 @@ package final class StreamCoordinator {
     package func shutdownForExit() {
         privacy.quit()       // nothing locks this Mac from here on (a wait under way says so)
         darken.quit()        // and its screen is lit at once
-        files.quit()                 // every transfer stopped, its partial files deleted
         injector.releaseAll()
         server.goodbyeAll(Goodbye(reason: Goodbye.quit), within: 0.1)
         shuttingDown = true
@@ -5548,7 +5481,6 @@ package final class StreamCoordinator {
     package func releaseKeysForExit() {
         privacy.quit()       // nothing locks this Mac from here on (a wait under way says so)
         darken.quit()        // and its screen is lit at once
-        files.quit()
         injector.releaseAll()
         restoreFits(keeping: nil)
     }
@@ -6077,11 +6009,9 @@ package final class StreamCoordinator {
         // The Desktop's stops (DesktopDisplays), with two or more: a device's button reads "Desktop 2" and
         // steps with kind 47, and VoiceOver names the stop. None from a synthetic host, whose Desktop is the
         // test pattern, but under SILL_TEST_DISPLAYS; none while locked or off console (LockPolicy.list).
-        // Files (docs/files-plan.md §5.1): 1 while Share files with devices is on, 0 while it is off, and nothing
-        // from a host without an identity (no device can pair with the CLI's plain door); none while locked or
-        // off console either (LockPolicy.list).
-        // 2 where the host also gives files to a device that asks (filesGives).
-        if filesIdentity { list.files = target.shareFiles ? (filesGives ? FilePolicy.gives : FilePolicy.takes) : 0 }
+        // Files (docs/files-plan.md §5.1): cut from this fork, so 0 (the switch off) from a host with an identity,
+        // nothing from one without (the CLI's plain door); none while locked or off console (LockPolicy.list).
+        if filesIdentity { list.files = 0 }
         let stops = catalog.desktopCandidates
         if !synthetic || catalog.testDisplays != nil, stops.count > 1 {
             list.desktopDisplays = stops.count
@@ -6124,7 +6054,6 @@ package final class StreamCoordinator {
         server.send(settingsMessage(state), to: connection)
         lastPublished[id] = state
         connections[id] = connection
-        pushFilesContext()       // before it can offer files: its name and its pairing (FileHub)
         // Who this Mac is and how to reach it from afar (kind 18, signed), on both doors, only from
         // a host with an identity. An older device skips it too.
         if let info = remote?.macInfoMessage() { server.send(info, to: connection) }
@@ -6223,48 +6152,6 @@ package final class StreamCoordinator {
         return state
     }
 
-    /// What FileHub knows (docs/files-plan.md §7.2): the switch on a host with an identity, the folder, its
-    /// words, and each connected session's name and pairing. Sent only when it changed, so it is cheap to call
-    /// at every publish.
-    private func pushFilesContext() {
-        var c = FileHub.Context()
-        c.share = filesIdentity && target.shareFiles
-        c.gives = c.share && filesGives
-        c.folder = filesTestFolder ?? Self.filesFolder(target)
-        c.place = filesTestFolder == nil && target.filesFolder == nil ? FilesCopy.defaultPlace : c.folder.lastPathComponent
-        for (id, connection) in connections {
-            c.peers[id] = FileHub.Peer(name: deviceName(connection), paired: sessionPaired(id), takesFiles: filesTakers.contains(id),
-                                       away: routes[id]?.isRemote == true, linkBehind: linkReports[id] != nil)
-        }
-        guard c != filesContext else { return }
-        filesContext = c
-        files.update(c)
-    }
-
-    /// A device's hello takes files from the Mac: FileHub may offer it files. TEST ONLY (SILL_TEST_FILES_OFFER, a test
-    /// host): its files offered on cue, as Sill's menu would.
-    private func filesHello(_ id: ObjectIdentifier) {
-        guard connections[id] != nil else { return }
-        filesTakers.insert(id)
-        pushFilesContext()
-        guard let cue = filesTestOffer else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + cue.seconds) { [weak self] in
-            guard let self, let connection = self.connections[id] else { return }
-            self.files.send(cue.urls, to: connection)
-        }
-    }
-
-    /// A device's pick (its Get Files from ‹Mac›…), which FileHub took: a test host answers it with
-    /// SILL_TEST_FILES_PICK's files at once, as if chosen in the Open panel; no other host gives files yet.
-    private func filesPicked(_ connection: NWConnection, transfer: UInt32) {
-        files.pickEnded(connection, transfer: transfer, urls: filesTestPick)
-    }
-
-    /// Where files from devices are kept: the folder chosen, else Downloads › Sill.
-    package static func filesFolder(_ config: HostConfig) -> URL {
-        config.filesFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileStore.defaultDestination
-    }
-
     /// Whether connection `id`'s key is on this Mac's trust list now, as the status snapshot lists it
     /// (RemoteAccess publishes every change of the list, and each change publishes the settings): the
     /// one judgement both of what the connection may set (Direct Wireless, `DeviceSettings.accepted`)
@@ -6297,7 +6184,6 @@ package final class StreamCoordinator {
     /// To every device whose catalog went out, its own state, when that differs from the last one
     /// it was sent. Prints nothing, so the CLI's output only changes when a device sends a change.
     private func publishSettings() {
-        pushFilesContext()       // the trust list and the devices' names, which every publish follows
         var messages: [(NWConnection, StreamMessage)] = []
         for (id, connection) in connections {
             let state = settingsState(for: id)

@@ -99,8 +99,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `Tests/checks/clipboard`). `Files.swift` — files and photos
   (docs/files-plan.md; kind 34 `FileChunk`, #66's layout, and kind 49
   `FileTransfer`); `FilePolicy.swift` — their rules both ends (FilePolicy,
-  FileNames, FileFlow, the ledgers FileReceiver and FileSender, FilesCopy; pure,
-  `Tests/checks/files`). `ISOKeys.swift` — the ISO keyboards'
+  FileNames, FileFlow, the ledgers FileReceiver and FileSender, FilesCopy; pure; kept on
+  `desktop-only`, unused but for `Hello.files` and `WindowList.files`, its check cut in Stage 2). `ISOKeys.swift` — the ISO keyboards'
   two extra keys (asked for by mail, 2026-11-29: Non-US \ and #, HID 0x64 and 0x32;
   0x64 is Apple's ISO keyboards' key left of 1, º on a Spanish one, whose ⌥ is the
   backslash): their usages, the window list's `keyRepeat` from which a Mac has them
@@ -164,15 +164,9 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   path (`StreamServer.sendClipboardImage`); a synthetic host's own pasteboard,
   the TEST ONLY SILL_TEST_PASTEBOARD, SILL_TEST_CLIPBOARD_LOG and
   SILL_TEST_CLIPBOARD_ACCESS; `MacClipboard`, macOS's paste privacy for the
-  look and for Settings › General's `ClipboardSection`), `FileHub` (files
-  between devices and the Mac on `sill.files`, both ways: a device's offers
-  answered and kept; the Mac's offers to a device whose hello takes files and
-  the answer to a device's pick, read in parts within its acknowledgement
-  window and handed to StreamServer's `sendFilePart` one at a time; stops at
-  a lock, a cut-off, a leave and a quit; the TEST ONLY SILL_TEST_FILES_DIR,
-  _LOG, _FREE, _PICK and _OFFER) and
-  `FileStore` (Downloads › Sill and its hidden staging folder, quarantine,
-  `renamex_np(RENAME_EXCL)`; `Tests/checks/file-store`),
+  look and for Settings › General's `ClipboardSection`) (FileHub and FileStore, files both
+  ways, and their checks file-hub and file-store were cut on `desktop-only`, Stage 2: the lists say
+  `files` 0 and kinds 34 and 49 are ignored; HostConfig keeps `shareFiles` and `filesFolder`, unused),
   `AwayPolicy` (who counts as away, when the away quality is the target, its
   two lines; pure, `Tests/checks/away-quality`), `LinkJudge` (each device's
   link judged once a second from the sweep: fine, behind, stalled, the carried
@@ -1150,8 +1144,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   connection was handed and has not taken, by lane, `send` at once and a file's
   messages only through `sendFile`, into what the rest leaves, never while a
   fence or hold stands, never into `waiting`; Foundation and Network only,
-  checked with swiftc: `Tests/checks/fence`, and `Tests/checks/device-files`
-  for the ledger),
+  checked with swiftc: `Tests/checks/fence`; the file lane has no caller since files were cut
+  on `desktop-only`),
   `MessageReader` (the session's reader: each header, then the payload in
   pieces of at most 256 KB, every piece a sign of life for the liveness check;
   Network and StreamProtocol only, checked with swiftc),
@@ -1497,39 +1491,10 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   (the chip and `ClipboardPasteButton`, the system's Paste control, an image
   fitted to 8 MB, 2 MB away; AD64/FD64); StreamScreen places the chip, the
   Settings panel's This iPad group has Share Clipboard, Paste on ‹Mac› Right
-  Away, Include Images (`Sill.clipboardImages`) and Paste on ‹Mac›. Files and photos, the
-  device's sending (docs/files-plan.md §8): `DeviceFiles` (the session's one
-  outgoing transfer on `sill.files`: the sources' sizes read off its queue
-  under NSFileCoordinator, the offer, parts of 64 KiB read in place and
-  hashed, within FileFlow's window, through SessionLink's `sendFile`; a
-  transfer belongs to the connection it was offered on; Foundation, Network
-  and CryptoKit only, checked against the Mac's own FileHub on loopback,
-  `Tests/checks/device-files`; pbxproj A188/F188), `FilesCopy+Device`
-  (`DeviceFilesCopy`, the Files rows' words, which show and which are
-  enabled, the chip's lines; `OutgoingFiles`, a transfer as the chip shows
-  it, and `holdsMoves`; pure, `Tests/checks/files`; A189/F189),
-  `StreamClient+Files` (the window list's `files` and kind 16's pairing to
-  the rows, the sources to DeviceFiles, its snapshots to the chip, VoiceOver,
-  the background task, auto-lock and the moves a transfer holds; a file
-  shared into Sill and its question; A18A/F18A), `FilePickers` (the Files
-  picker's URLs as sources, `PhotosPickerSheet`, PHPicker's originals copied
-  into the outbox; A18B/F18B) and `FileChip` (the chip over the stream, in
-  the clipboard chip's corner, which waits while it shows, and a transfer from
-  the Mac: its question, Get Files waiting, the end with Show and Save to
-  Photos; A18C/F18C). Files from the Mac (docs/files-plan.md §8.4): the hello
-  says `files` 1; `DeviceFiles`' incoming side (asked about, or taken at once
-  for this device's own pick; parts written as they come and acknowledged)
-  and `DeviceInbox` (in DeviceFiles.swift: staging, the checks, 0644,
-  protection, the move into place; no stat-family call),
-  `SillDocuments` (the one owner of Documents: From ‹Mac›, the staging folder
-  in Library/Application Support/Sill/Incoming, the share sheet's Inbox;
-  A18D/F18D) and `PhotoSaver` (Save to Photos, add-only access; A18E/F18E).
-  The Settings panel's This ‹device› group has Send Files and Send Photos
-  before the clipboard's rows, and, where the Mac gives files, Get Files
-  from ‹Mac›…, Ask Before Receiving Files and Save Photos and Videos to
-  Photos; both Info.plists declare one document type (`public.item`,
-  Alternate), open documents in place, share Documents in the Files app
-  (UIFileSharingEnabled) and ask for add-only Photos access. The Apple Pencil as a pen
+  Away, Include Images (`Sill.clipboardImages`) and Paste on ‹Mac›. Files and photos (DeviceFiles, FilesCopy+Device,
+  StreamClient+Files, FilePickers, FileChip, SillDocuments, PhotoSaver, their Info.plist keys and the
+  checks device-files and files) were cut on `desktop-only`, Stage 2: the hello no longer says `files`,
+  and kinds 34 and 49 are ignored. The Apple Pencil as a pen
   (docs/pencil-pressure-plan.md §5): `PenStrokes` (whether a stroke goes to the
   Mac as a pen's, kind 45, or the mouse's, kind 8, fixed as the tip lands: this
   device's switch `Sill.pencilPressure` and the Mac's `pencil`; a touch's force
@@ -1594,9 +1559,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   tag) and Mute right under it; no bar has a Sound button (Noah, 2026-10-27).
   Recording the stream (#284: StreamRecorder, StreamClient+Recording, RecordingLight, RecordingPolicy,
   RecordingClock, RecordedSound and `Tests/checks/recording`) was cut on `desktop-only`.
-  `SillDocuments` is the one owner of Documents, which Files shows (Sill Recordings,
-  `completeUnlessOpen`; the files work adds its folder there): no other file of the app names the
-  Documents directory (`Tests/checks/recording`, which enforced it, was cut on `desktop-only`; A289/F289).
+  `SillDocuments`, the one owner of Documents, was cut on `desktop-only` (Stage 2) with files.
   `Info-Debug.plist` is the Debug configuration's Info.plist: Info.plist's
   keys, with `_silltest._tcp` beside `_sill._tcp` for the harness's
   `-SillServiceType` (Release declares `_sill._tcp` alone).
@@ -1605,7 +1568,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   keyboards (54BD.1: `UITextInputMode.activeInputModes`, which decides whether ⌃Space is
   iPadOS's keyboard switch or the Mac's, #138; found by release-ios.sh's check on 2026-10-29,
   which refuses an export App Store Connect would refuse, ITMS-91053) and the disk space (E174.1 and
-  85F4.1: the recording's space rule, `SillDocuments.availableCapacity`, #284), and any new use of a
+  85F4.1: the recording's space rule, `SillDocuments.availableCapacity`, #284; both cut on `desktop-only`, the reasons still declared), and any new use of a
   required-reason API (file dates, disk space, `mach_absolute_time`) must add its category
   and reason there before the next upload. New files need their four pbxproj entries by hand.
   Swift 5 language mode.
@@ -1707,7 +1670,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `module.py` gives each run of such a check a scratch folder (`SILL_CHECK_SCRATCH`,
   `.build/checks/<name>/scratch-<pid>`) and removes it however the run ends (a crash, its 300 s limit, a
   signal), and at the next run any such folder whose process is gone; a check that writes files writes
-  only there (file-store, file-hub, device-files). `list.sh` prints every check with what it checks (no table is kept by hand); `run-all.sh
+  only there. `list.sh` prints every check with what it checks (no table is kept by hand); `run-all.sh
   [--mutants] [-v] [name…]` runs them and exits with the number that failed (a folder whose `run.sh`
   is not executable fails); `common.sh` is sourced by each `run.sh`; `mutant-checks.py` gives CI the
   checks with mutants, read from the folders; `repo-rules` fails a check folder without its

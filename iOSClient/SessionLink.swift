@@ -49,8 +49,8 @@ import Network
 /// have on its way beyond that is its acknowledgement window's (FileFlow, DeviceFiles).
 ///
 /// Foundation and Network only: it is checked on its own with swiftc against a local stand-in for
-/// the Mac whose old connection is slow (docs/direct-wireless-plan.md, the review fixes), and with
-/// DeviceFiles against the Mac's own FileHub (Tests/checks/device-files).
+/// the Mac whose old connection is slow (docs/direct-wireless-plan.md, the review fixes). Its file lane
+/// (`sendFile`, `onRoom`) has no caller since files were cut (docs/steps/2026-12-13-desktop-only.md).
 final class SessionLink {
     /// What a fence or a hold let go of when it ended: how many messages went out, how many still
     /// wait (for another fence, or the hold), whether nothing stands any more (`clear`: what waited,
