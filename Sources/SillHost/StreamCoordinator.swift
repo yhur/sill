@@ -577,7 +577,6 @@ package final class StreamCoordinator {
         let desktopFail = Self.desktopFailHook(synthetic: synthetic, environment: env)
         let displaysHook = DesktopDisplaysHook.read(testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
                                                     environment: env)
-        let penClock = PenClock.mode(environment: env)       // TEST ONLY, every host: the Pencil's stroke clock off
         pointer = PointerWatch(synthetic: synthetic, path: path.path)
         softwareOnly = software.on
         let userActive = DisplayWake.userActive(environment: env, testHost: synthetic)
@@ -614,7 +613,7 @@ package final class StreamCoordinator {
         filesIdentity = remote?.identity != nil
         testHookLines = [path.line, software.line, inputLog.line, userActive.line, keyframeIgnore.line, desktopFail.line,
                          noScreen.line, firewallTest.line, displayAsleep.line, displaysHook.line, testHeadless.line,
-                         guardHook.line, penClock.line].compactMap { $0 } + vdHook.lines + [vdSteps.line, encoderHook.line, appsHook.line].compactMap { $0 }
+                         guardHook.line].compactMap { $0 } + vdHook.lines + [vdSteps.line, encoderHook.line, appsHook.line].compactMap { $0 }
         status = HostStatus()
         privacy = PrivacyLock(on: config.lockAfterSession, sleeps: config.lockSleepsDisplay, onlyAway: config.lockOnlyAfterAway,
                               spares: Self.sparesUnlockHere(config), wait: config.lockWait.seconds,
@@ -664,7 +663,6 @@ package final class StreamCoordinator {
         injector.watch = pointer
         injector.dryRun = synthetic
         injector.testLog = synthetic && inputLog.on
-        injector.penClockArrival = penClock.arrival
         // A held key repeats (KeyRepeat) only while its device is heard from: a network can hold the
         // key's up back for seconds before the device is given up.
         injector.heardFrom = { [server] id in server.lastHeard(from: id) }
@@ -914,11 +912,11 @@ package final class StreamCoordinator {
                 if count == 0 { self.lookAtVirtualDesktopEncoder() }
             }
         }
-        cursorShapes.onChange = { [weak self] blob, standard in
-            // Whether it is a standard cursor goes first (kind 50), so a device applies both together.
+        cursorShapes.onChange = { [weak self] blob in
+            // No kind 50 before it (whether it is a standard cursor): only a hovering Pencil's brush outline read it,
+            // and the pen is cut (docs/steps/2026-12-13-desktop-only.md, "Stage 3"); a stock device without one
+            // takes every cursor as a standard one.
             let now = Date().timeIntervalSince1970
-            self?.server.broadcast(StreamMessage(kind: .cursorKind, timestamp: now, isKeyframe: false,
-                                                 payload: Wire.encode(CursorKind(standard: standard))))
             self?.server.broadcast(StreamMessage(kind: .cursorShape, timestamp: now, isKeyframe: false, payload: blob))
         }
         catalog.onInstalledAppsReady = { [weak self] apps in
@@ -1768,9 +1766,6 @@ package final class StreamCoordinator {
     private func handle(_ message: StreamMessage, from connection: NWConnection, arrived: LockPolicy.Reading) async {
         // Input decoded once, for the display's rule and for its case below.
         let input = message.kind == .input ? Wire.decode(InputEvent.self, from: message.payload) : nil
-        // An Apple Pencil's message (kind 45), decoded once too: the lock and a revoked device judge it
-        // as they do kind 8, by what of it still lets its pen go (PenTablet.stillGoes).
-        let pen = message.kind == .pen ? Wire.decode(PenInput.self, from: message.payload)?.checked() : nil
         // A device the Mac no longer serves (`revoked`): only the up of a key or a button it holds down
         // on the Mac still goes, where the pointer is; nothing else of it acts, wakes the display or
         // raises a window. Its connection closes within 0.25 s.
@@ -1778,9 +1773,7 @@ package final class StreamCoordinator {
         if revoked.contains(sender) {
             if let input, injector.releasesWhatItHolds(input, from: sender) {
                 deliver(input, in: .null, from: sender)
-            } else if let pen, injector.penStillGoes(pen) {
-                deliver(pen: pen, in: .null, from: sender)
-            } else if message.kind == .input || message.kind == .gesture || message.kind == .pen {
+            } else if message.kind == .input || message.kind == .gesture {
                 Stats.shared.bump("in.revoked")
             }
             return
@@ -1795,14 +1788,13 @@ package final class StreamCoordinator {
         // A device's clipboard decoded once, for the lock and for HostClipboard: an image's is up to 11 MB of
         // JSON (#300's D7: it was decoded three times here, where every device's input is handled).
         let clip = message.kind == .clipboard ? Wire.decode(Clipboard.self, from: message.payload) : nil
-        switch lockDecision(message, input: input, clip: clip, pen: pen, from: sender, arrived: arrived) {
+        switch lockDecision(message, input: input, clip: clip, from: sender, arrived: arrived) {
         case .take:
             // Darken this Mac's screen (rule 8): a paired device's input taken at the locked screen makes the unlock
             // that follows the device's, so the screen stays dark; an unlock with none is the Mac's own.
             if reading == .screenLocked, input != nil { darken.deviceInputAtLockedScreen(deviceName(connection)) }
         case .letGo:
             if let input { deliver(input, in: .null, from: sender) }
-            if let pen { deliver(pen: pen, in: .null, from: sender) }
             return
         case .refuse(let why):
             refusedWhileLocked(why, message, from: connection)
@@ -1815,20 +1807,12 @@ package final class StreamCoordinator {
             displayWake.pass(event, from: sender, at: CFAbsoluteTimeGetCurrent(),
                              asleep: { pressLandsAsleep(event) })
         }
-        // An Apple Pencil's tip (kind 45) likewise: its down there wakes the display and goes no further,
-        // nor does its lift, and its stroke between them only moves the pointer: nothing is drawn out of
-        // sight (DisplayWake.pass(pen:)). The pointer event it amounts to says where it lands.
-        let penEvent = pen.flatMap { PenTablet.pointerEvent(for: $0) }
-        let penPassed = pen.map { p in
-            displayWake.pass(pen: p, from: sender, at: CFAbsoluteTimeGetCurrent(),
-                             asleep: { penEvent.map { pressLandsAsleep($0) } ?? false })
-        }
-        let waking = passed?.waking == true || penPassed?.waking == true
+        let waking = passed?.waking == true
         if waking { Stats.shared.bump(DisplayWake.heldKey) }
         // Every message goes to DisplayWake, which alone says which of them is a person at the device
-        // (a pick never is: the device asks for the Desktop by itself; a Pencil's leave never is either),
-        // issue #134; a press held back declares at once; at the lock's reading.
-        deviceActive(waking ? .wakingPress : .message(message.kind, input ?? penEvent), connection, reading: reading)
+        // (a pick never is: the device asks for the Desktop by itself), issue #134; a press held back
+        // declares at once; at the lock's reading.
+        deviceActive(waking ? .wakingPress : .message(message.kind, input), connection, reading: reading)
         switch message.kind {
         case .selectSource:
             guard let source = Wire.decode(StreamSource.self, from: message.payload) else { return }
@@ -1900,26 +1884,6 @@ package final class StreamCoordinator {
             if !synthetic { raiseIfInteracting(event) }
             deliver(event, in: rect, from: device)
             desktopInputMayActivate(event)
-        case .pen:
-            // An Apple Pencil as a pen (docs/pencil-pressure-plan.md §4.3): the mouse events of kind
-            // 8 with a tablet pen's pressure and tilt, so it goes through kind 8's rules as the
-            // pointer event it amounts to (PenTablet.pointerEvent): a down closes a gesture's view
-            // and brings the window forward, as a click does.
-            guard let pen = penPassed?.input else { return }     // it does not decode, or a lift held back
-            let device = ObjectIdentifier(connection)
-            guard let rect = currentSourceRect() else {
-                // Nowhere to land: the up of a button the Mac has down still goes, where the pointer
-                // is, and the pen's leave (PenTablet.stillGoes), as kind 8's ups do above.
-                if injector.penStillGoes(pen) { deliver(pen: pen, in: .null, from: device) }
-                return
-            }
-            let event = PenTablet.pointerEvent(for: pen)
-            if let event {
-                gestureChords.input(Self.gestureInput(event))
-                if !synthetic { raiseIfInteracting(event) }
-            }
-            deliver(pen: pen, in: rect, from: device)
-            if let event { desktopInputMayActivate(event) }
         case .gesture:
             // A three- or four-finger gesture (docs/trackpad-gestures-plan.md §7.4), which the Mac
             // turns into its own shortcut. At most `gesturesPerSecond` a second per connection: a
@@ -2337,7 +2301,7 @@ package final class StreamCoordinator {
     /// What the lock makes of a device's message at `reading` (LockPolicy.decide). Unlocked, nothing is
     /// decoded or looked up; locked, whether the session is paired is (input comes up to 120 times a
     /// second, and only while locked does it matter).
-    private func lockDecision(_ message: StreamMessage, input: InputEvent?, clip: Clipboard?, pen: PenInput?, from id: ObjectIdentifier,
+    private func lockDecision(_ message: StreamMessage, input: InputEvent?, clip: Clipboard?, from id: ObjectIdentifier,
                               arrived: LockPolicy.Reading) -> LockPolicy.Decision {
         let now = lockReading
         guard arrived.locked || now.locked else { return .take }
@@ -2346,11 +2310,6 @@ package final class StreamCoordinator {
         case .input:
             guard let input else { return .take }    // one that does not decode is dropped below
             request = .input(letsGo: injector.releasesWhatItHolds(input, from: id))
-        case .pen:
-            // An Apple Pencil is input as kind 8 is: a paired session at a locked screen draws (taps),
-            // anyone else only lets its pen go.
-            guard let pen else { return .take }      // one that does not decode is dropped below
-            request = .input(letsGo: injector.penStillGoes(pen))
         case .selectSource:
             request = .pick(Wire.decode(StreamSource.self, from: message.payload) ?? .none)
         case .nextDisplay:
@@ -2680,8 +2639,6 @@ package final class StreamCoordinator {
                 if gone(device) { Stats.shared.bump("in.revoked"); continue }
                 if !lockAllowed.gestures { Stats.shared.bump("in.locked"); continue }
                 injector.chord(keyCode: keyCode, flags: flags)
-            case .pen(let pen, _, let device):
-                if injector.penStillGoes(pen) { injector.pen(pen, in: .null, from: device) }
             }
         }
         releaseKeysOfDevicesThatLeft()
@@ -3275,10 +3232,9 @@ package final class StreamCoordinator {
     /// sent it (its keys are its own, KeyStrokes); a gesture's chord that arrives meanwhile waits
     /// behind it, so a click just before the gesture lands first. A device the Mac no longer serves, or
     /// one that left while it waited (`gone`), gets only the up of what it holds down (RevokedInput)
-    /// and none of its chords; of an Apple Pencil's, only what lets its pen go (PenTablet.stillGoes).
+    /// and none of its chords.
     private enum Held {
         case input(InputEvent, CGRect, KeyStrokes.Device), chord(keyCode: UInt16, flags: UInt64, device: KeyStrokes.Device)
-        case pen(PenInput, CGRect, KeyStrokes.Device)
     }
     private var heldInput: [Held] = []
     private var holdUntil: CFAbsoluteTime = 0
@@ -3293,13 +3249,6 @@ package final class StreamCoordinator {
         if !heldInput.isEmpty || CFAbsoluteTimeGetCurrent() < holdUntil { heldInput.append(.input(event, rect, device)); return }
         logClick(event, in: rect)
         injector.apply(event, in: rect, from: device)
-    }
-
-    /// The same for an Apple Pencil's message: held in order with the input around it.
-    private func deliver(pen: PenInput, in rect: CGRect, from device: KeyStrokes.Device) {
-        if !heldInput.isEmpty || CFAbsoluteTimeGetCurrent() < holdUntil { heldInput.append(.pen(pen, rect, device)); return }
-        if let event = PenTablet.pointerEvent(for: pen) { logClick(event, in: rect) }
-        injector.pen(pen, in: rect, from: device)
     }
 
     private func releaseHeldInput() {
@@ -3321,15 +3270,6 @@ package final class StreamCoordinator {
                 if gone(device) { Stats.shared.bump("in.revoked"); continue }
                 if !lockAllowed.gestures { Stats.shared.bump("in.locked"); continue }   // no gesture at a locked Mac
                 injector.chord(keyCode: keyCode, flags: flags)
-            case .pen(let pen, let rect, let device):
-                // As kind 8's above: only what lets its pen go, where the pointer is.
-                if gone(device) || lockReading.locked {
-                    if injector.penStillGoes(pen) { injector.pen(pen, in: .null, from: device) }
-                    else { Stats.shared.bump(gone(device) ? "in.revoked" : "in.locked") }
-                    continue
-                }
-                if let event = PenTablet.pointerEvent(for: pen) { logClick(event, in: rect) }
-                injector.pen(pen, in: rect, from: device)
             }
         }
         releaseKeysOfDevicesThatLeft()
@@ -5996,7 +5936,10 @@ package final class StreamCoordinator {
         var list = WindowList(macName: macName, windows: catalog.infos, active: active, launchID: launchID,
                               hostVersion: hostVersion, protocol: SillProtocol.current,
                               gestures: TrackpadGesture.generation, clipboard: clipboard.advertised,
-                              pencil: PenInput.generation)
+                              pencil: 0)
+        // `pencil` 0: an Apple Pencil as a pen (kind 45) is cut from this fork (docs/steps/2026-12-13-desktop-only.md,
+        // "Stage 3"). A stock device reads 0 as a Mac that takes no pen, as it reads one from before pens: its
+        // Pencil goes as kind 8, the mouse, and kind 45 never comes (StreamServer ignores one that does).
         // This host takes a two-finger pinch and turn as the Mac's own trackpad gestures (PinchGestures), so a
         // device whose Pinch is Zoom on ‹Mac› sends them.
         list.pinch = Pinch.generation
@@ -6069,11 +6012,8 @@ package final class StreamCoordinator {
             server.send(StreamMessage(kind: .appList, timestamp: now, isKeyframe: false,
                                       payload: Wire.encode(catalog.installedApps)), to: connection)
         }
-        // The cursor's shape says what is under it: none while locked (the gate withholds it too), and
-        // whether it is a standard one (kind 50) just before it.
+        // The cursor's shape says what is under it: none while locked (the gate withholds it too).
         if lockAllowed.pointer, let shape = cursorShapes.current {
-            server.send(StreamMessage(kind: .cursorKind, timestamp: now, isKeyframe: false,
-                                      payload: Wire.encode(CursorKind(standard: cursorShapes.currentIsStandard))), to: connection)
             server.send(StreamMessage(kind: .cursorShape, timestamp: now, isKeyframe: false, payload: shape), to: connection)
         }
     }

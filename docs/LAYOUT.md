@@ -634,34 +634,11 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   sound read and dropped in a private aggregate device; `DrySpeakers`
   elsewhere; `AudioCaptureAccess`, System Audio Recording read from TCC's
   preflight, never prompting, and asked once).
-  The Apple Pencil as a pen (docs/pencil-pressure-plan.md §4): `PenTablet`
-  (kind 45's messages as what the Mac posts: the pen entering range before its
-  first point and leaving at a device's leave, 1 s after an up with no hover
-  since, the device leaving and the host's end, never for mouse input;
-  the tip as the left button, its own (InputInjector's `penButton`, apart
-  from kind 8's), a down it posted getting exactly one up; a
-  sample's pressure, 0.01 at least while the tip is down, and its angles as
-  macOS's tilt; the pointer event a message amounts to for kind 8's rules,
-  and what still goes with nowhere to land; pure, `Tests/checks/pen`), `PenClock`
-  (PenTablet.swift: the stroke clock, pull request #381's idea: a stroke's down
-  timed as it is posted and every later point at the down's time plus its own
-  `t`, never after now, never back; seconds on the event clock, whose CGEvent
-  timestamps AppKit reads as CLOCK_UPTIME_RAW's nanoseconds; the TEST ONLY
-  `SILL_TEST_PEN_CLOCK=arrival`, read by every host; pure, `Tests/checks/pen`) and
-  `PenEvents` (the tablet fields of a pen's point on a mouse event, the
-  pressure in the tablet point alone, and the proximity event; building only).
-  `InputInjector.pen` posts what PenTablet says through its pointer path
-  (`in.pen`, `in.penProximity`), each point of a stroke timed by PenClock, so the
-  dry run is kind 8's and the click count works as kind 8's, on the pen's own
-  button; StreamServer counts kind 45 as input (the ticks, kind 26's
-  `seen`, the pointer's hand-over); the coordinator puts it through the waking
-  Pencil's rule (DisplayWake.pass(pen:)) and kind 8's rules as the pointer event it
-  amounts to, and holds it in order with the input around it (`Held.pen`); the
-  window list says `pencil` 1, locked or not (as `gestures` and `keyRepeat`: the
-  lock refuses the Pencil as it refuses kind 8, and a list without it would have a
-  device say "Update Sill"). `CursorClass` (whether the Mac's cursor is one of
-  AppKit's standard ones, by its fingerprint or its 1×–10× images; pure,
-  `Tests/checks/pen`), which `CursorShapeWatcher` asks of each new shape for kind 50.
+  The Apple Pencil as a pen (PenTablet, PenClock, PenEvents, PenSelfTest, CursorClass, `InputInjector.pen`,
+  the coordinator's `Held.pen`, the CLI's `--pen-selftest`, kind 50's sending, and the check `pen`) was cut on
+  `desktop-only`, Stage 3: the window list says `pencil` 0, so a device sends its Pencil as kind 8, the mouse,
+  and StreamServer ignores a kind 45 that comes anyway. DisplayWake keeps `pass(pen:)` and `Button.pen`, unused,
+  as the display-wake check pins them.
 - `Sources/SillHostCLI/main.swift` — the CLI: flags, `dispatchMain` vs
   `NSApplication.run`, the Terminal permission hint; `--pairing` (the home
   door's TLS with pairing required, a throwaway identity, the code and link
@@ -1119,12 +1096,6 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   without it. `docs/release-checklist.md` is the order of work: the one-time
   setup (Developer ID, notary credentials, hosting and DNS, the App Store
   Connect record) and every release's steps.
-- `Sources/PenProbe/` — step 0 of docs/pencil-pressure-plan.md, not shipped: posts three test
-  strokes of synthesized tablet events where the pointer is (only with `--post-to-this-mac`), to
-  see whether drawing apps take pressure and tilt; `--canvas` is a window that draws and prints
-  what it receives. It builds its events with the host's `PenEvents` (`Sources/SillHost/`: the
-  tablet fields of a pen's point and the proximity event, building only), which `PenSelfTest`
-  (`SillHost --pen-selftest`) reads back through AppKit without posting.
 - `Sources/VirtualDisplayProbe/` — CLI experiment for milestone 3; run it from
   Terminal (needs Screen Recording + Accessibility): `.build/release/VirtualDisplayProbe "Activity Monitor" --seconds 20`.
 - `iOSClient/` — `Sill.xcodeproj` and its sources: `StreamClient` (Bonjour: a
@@ -1495,31 +1466,11 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   StreamClient+Files, FilePickers, FileChip, SillDocuments, PhotoSaver, their Info.plist keys and the
   checks device-files and files) were cut on `desktop-only`, Stage 2: the hello no longer says `files`,
   and kinds 34 and 49 are ignored. The Apple Pencil as a pen
-  (docs/pencil-pressure-plan.md §5): `PenStrokes` (whether a stroke goes to the
-  Mac as a pen's, kind 45, or the mouse's, kind 8, fixed as the tip lands: this
-  device's switch `Sill.pencilPressure` and the Mac's `pencil`; a touch's force
-  and angles as the wire's samples, every reading of a callback in messages of
-  32 at most, each with its time since the stroke's down (`strokeBegan`); the
-  leave, only when a Pencil that can hover is neither touching
-  nor hovering 0.1 s later; `Palm`, the finger strokes that say nothing while
-  the tip is on the glass, to their end, and for 0.5 s after it lifts;
-  `PenSmoothing`, Smooth Pencil Lines' 1€ filter, #381's with its numbers, over a
-  pen stroke's moves only; `PencilSettings`, this iPad's four switches (Pencil
-  Pressure and Tilt `Sill.pencilPressure`, off unless turned on; under it, while
-  it is on and the Mac takes a pen, Ignore Fingers While Drawing
-  `Sill.pencilIgnoreFingers` (on), Smooth Pencil Lines `Sill.pencilSmoothing` and
-  Brush Outline While Hovering `Sill.pencilBrushOutline` (off), each only for a
-  pen's stroke or hover), their rows and words; pure,
-  `Tests/checks/pen` with the host's PenTablet; pbxproj A045/F045).
-  InputOverlayView feeds it its Pencil touches (every coalesced reading) and
-  hover and sends what it says through `PenLink` (`StreamClient.penLink`:
-  `sendPen`, which counts as input and sends a hover as pointer moves go, the
-  newest only; `pencilTouching` and `fingersSilent`, the palm rule shared with
-  the portrait trackpad under the picture, where the hand rests, while Ignore
-  Fingers While Drawing is on; `settings`, the four switches); a palm's
-  taps, long presses, scrolls and gestures are dropped on both surfaces (never
-  the trackpad's press-and-hold drag, whose button must come up).
-  `SessionLink` counts kind 45 as input, as the Mac does. The first-run tour (TourPolicy, TourOverlay) was cut
+  (PenStrokes with Palm, PenSmoothing and PencilSettings, `PenLink`, `StreamClient.sendPen` and `penLink`, the
+  palm rule on both surfaces, This iPad's four Pencil switches, the input script's `pen` step, pbxproj A045/F045)
+  was cut on `desktop-only`, Stage 3: a Pencil is the mouse (InputOverlayView's pointer path; a hover while its
+  tip is down is dropped, issue #81's rule, as `pencilTouchDown`), and a finger on the trackpad as before.
+  `SessionLink` counts kind 45 as input, as the Mac does (none is sent now). The first-run tour (TourPolicy, TourOverlay) was cut
   on `desktop-only`; StreamScreen keeps the named space `sill.screen` (`ScreenSpace`) and reports the stream
   panel's frame (`StreamPanelKey`, `streamPanelFrame()`) for the chips. The
   connect screen's tiles and groups (issue #116, PR #117): `ConnectionList`

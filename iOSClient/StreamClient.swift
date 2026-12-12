@@ -414,8 +414,6 @@ final class StreamClient: ObservableObject {
     struct CursorShape { let image: UIImage; let hotspot: CGPoint; let size: CGSize }
     var cursorShape: CursorShape? { didSet { onCursorShapeChange?(cursorShape) } }
     var onCursorShapeChange: ((CursorShape?) -> Void)?
-    /// On `queue`: the kind 50 just read, until the kind 14 it comes before.
-    private var pendingCursorKind: CursorKind?
 
     /// What this device measured over the last second: frames, frame age and round trip. The
     /// network queue closes a window every second while connected and publishes it here; nil
@@ -945,8 +943,6 @@ final class StreamClient: ObservableObject {
     /// its timeout (`receiptWait`).
     var clipboardReceipt: ClipboardReceipt?
     var clipboardReceiptExpiry: DispatchWorkItem?
-    /// Whether the Mac takes an Apple Pencil as a pen (`WindowList.pencil`); nil from a Mac before it.
-    @Published var hostPencil: Int?
     /// A receipt's ⌘V (paste right away: ClipboardPolicy.pastesOnReceipt) during its `pasteDelay`;
     /// the session's end cancels it.
     var clipboardPasteWork: DispatchWorkItem?
@@ -1025,7 +1021,7 @@ final class StreamClient: ObservableObject {
 
     // Pointer-move coalescing, all touched on `queue` only.
     private static let moveInterval = 0.008   // 125 Hz ceiling; a Pencil can report at 120+ Hz
-    private var pendingMove: (kind: StreamMessageKind, payload: Data)?   // a pointer move, or a Pencil's hover
+    private var pendingMove: (kind: StreamMessageKind, payload: Data)?   // a pointer move
     private var lastMoveAt = 0.0              // CACurrentMediaTime
     private var moveFlushScheduled = false
 
@@ -3548,7 +3544,7 @@ final class StreamClient: ObservableObject {
         // session's stream outlives it.
         queue.async {
             self.lastParameterSets = nil; self.lastKeyframe = nil; self.keyframeWanted = nil
-            self.pendingMove = nil; self.pendingCursorKind = nil; self.stopMeasuring()
+            self.pendingMove = nil; self.stopMeasuring()
         }
         firstListDeadline?.cancel()
         firstListDeadline = nil
@@ -3559,7 +3555,6 @@ final class StreamClient: ObservableObject {
         hostProtocol = nil
         hostGestures = nil
         hostPinch = nil
-        hostPencil = nil
         hostKeyRepeat = nil
         hostDesktopDisplays = nil
         hostDesktopDisplay = nil
@@ -3581,7 +3576,6 @@ final class StreamClient: ObservableObject {
         // session's viewport may reach the next connection, which may already be dialling.
         forgetViewport()
         cursorShape = nil
-        presence.cursorIsAppOwn = false
         connected = false
         connectedDirectly = false
         route = nil
@@ -3849,7 +3843,7 @@ final class StreamClient: ObservableObject {
         }
     }
 
-    /// On `queue`: a message of which only the newest matters (a pointer move, a Pencil's hover), at
+    /// On `queue`: a message of which only the newest matters (a pointer move), at
     /// most one per `moveInterval`; one that comes sooner waits, replacing any that waited.
     private func sendLatest(_ kind: StreamMessageKind, _ payload: Data) {
         let now = CACurrentMediaTime()
@@ -3938,69 +3932,6 @@ final class StreamClient: ObservableObject {
         pendingMove = nil
         lastMoveAt = CACurrentMediaTime()
         send(move.kind, move.payload)
-    }
-
-    // MARK: - Apple Pencil (docs/pencil-pressure-plan.md §5)
-
-    /// This device's switch for the Pencil as a pen, Pencil Pressure and Tilt (the Settings panel's This
-    /// iPad group): off unless turned on (PencilSettings). The device's own preference, never sent to the
-    /// Mac; read as each stroke begins.
-    static let pencilKey = PencilSettings.pressureKey
-    /// Its four switches as the device keeps them, each its own default when never set.
-    static var pencilSettings: PencilSettings {
-        let defaults = UserDefaults.standard
-        return PencilSettings(stored: { defaults.object(forKey: $0) == nil ? nil : defaults.bool(forKey: $0) })
-    }
-
-    /// Whether a Pencil's next stroke goes to the Mac as a pen's (kind 45) rather than the mouse's
-    /// (kind 8): the switch on, and a Mac whose window list says it takes one. Main thread.
-    var pencilAsPen: Bool {
-        PenStrokes.penMode(switchOn: Self.pencilSettings.pressure, connected: connected, hostPencil: hostPencil,
-                           generation: PenInput.generation)
-    }
-
-    /// One Pencil message to the Mac (kind 45), as `sendInput` sends kind 8: it counts as input for the
-    /// tour's rule and hands this device the pointer; a hover goes as pointer moves do, the newest
-    /// only, and everything else at once, after a move or hover still waiting. Main thread.
-    func sendPen(_ input: PenInput) {
-        lastInputAt = ProcessInfo.processInfo.systemUptime
-        let payload = Wire.encode(input)
-        let place = input.samples?.last.map { CGPoint(x: $0.x, y: $0.y) }
-        let latestOnly = input.phase == PenInput.hover
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.pointerNote(place.map { .pointer($0) } ?? .other, "a Pencil's \(input.phase)")
-            if latestOnly {
-                self.sendLatest(.pen, payload)
-            } else {
-                self.flushPendingMove()
-                self.send(.pen, payload)
-            }
-        }
-    }
-
-    /// The Pencil's tip on the glass, for the fingers that say nothing meanwhile (PenStrokes.Palm):
-    /// shared by the stream's overlay, which sees the Pencil, and the portrait trackpad under it,
-    /// where the hand that holds it rests. Main thread.
-    private var palm = PenStrokes.Palm()
-
-    /// The Pencil's tip landed (`true`) or lifted, at `time` (a touch's clock).
-    func pencilTouching(_ touching: Bool, at time: TimeInterval) { palm.pencil(touching: touching, at: time) }
-
-    /// Whether a finger stroke that began at `began` (a touch's clock) says nothing: a resting palm, while
-    /// the Pencil goes as a pen and Ignore Fingers While Drawing is on (PencilSettings.palmRule). Else a
-    /// finger is a finger, as with a Pencil that is the mouse.
-    func fingersSilent(strokeBeganAt began: TimeInterval) -> Bool {
-        Self.pencilSettings.palmRule(penMode: pencilAsPen) && palm.silent(strokeBeganAt: began)
-    }
-
-    /// What the stream's surfaces need of this client for a Pencil.
-    var penLink: PenLink {
-        PenLink(asPen: { [weak self] in self?.pencilAsPen ?? false },
-                send: { [weak self] in self?.sendPen($0) },
-                touching: { [weak self] in self?.pencilTouching($0, at: $1) },
-                fingersSilent: { [weak self] in self?.fingersSilent(strokeBeganAt: $0) ?? false },
-                settings: { Self.pencilSettings })
     }
 
     private func send(_ kind: StreamMessageKind, _ payload: Data) {
@@ -4140,8 +4071,7 @@ final class StreamClient: ObservableObject {
         }
     }
 
-    /// The same for what was sent, whichever kind carried it (a Pencil's message is a pointer event at
-    /// its last sample; its leave has no place). `what` names it for a debug build's console only.
+    /// The same for what was sent. `what` names it for a debug build's console only.
     private func pointerNote(_ sent: PointerFeedState.Sent, _ what: @autoclosure () -> String) {
         guard pointerFeed.sent(sent, now: CACurrentMediaTime()) else { return }
         #if DEBUG
@@ -4208,7 +4138,7 @@ final class StreamClient: ObservableObject {
     /// The layout harness (`-SillPointer`, ContentView): the mock's pointer in one of the plan's
     /// states, as the feed and this device's input would leave it: `mac@X,Y` (the Mac has it, over
     /// the stream), `hidden` (the Mac has it, off the stream), `device@X,Y` (this device's trackpad),
-    /// `pencil@X,Y` (its Pencil) or `pen@X,Y` (its Pencil hovering as a pen); `pencilShows` is Q2's
+    /// `pencil@X,Y` (its Pencil); `pencilShows` is Q2's
     /// flip (`-SillPencilPointer 1`). False for
     /// a state it does not know. Main thread.
     func debugSeedPointer(_ state: String, pencilShows: Bool) -> Bool {
@@ -4231,10 +4161,6 @@ final class StreamClient: ObservableObject {
         case ("pencil", let p?):
             _ = pointerFeed.sent(.pointer(p), now: CACurrentMediaTime())
             presence.setOwn(p, from: .pencil)
-        case ("pen", let p?):
-            _ = pointerFeed.sent(.pointer(p), now: CACurrentMediaTime())
-            presence.setOwn(p, from: .penHover)
-            presence.cursorIsAppOwn = true   // over an app's own cursor (a brush outline), where it shows
         default:
             return false
         }
@@ -4370,7 +4296,6 @@ final class StreamClient: ObservableObject {
                 #endif
                 // The clipboard: subscribe (or stop) as the Mac's word and this device's switch say.
                 self.hostClipboardChanged(list.clipboard)
-                if self.hostPencil != list.pencil { self.hostPencil = list.pencil }
                 if !self.sessionListed {
                     self.sessionListed = true
                     #if DEBUG
@@ -4468,18 +4393,13 @@ final class StreamClient: ObservableObject {
             guard let apps = Wire.decode([AppInfo].self, from: data) else { return }
             DispatchQueue.main.async { self.apps = apps }
         case .cursorKind:
-            // Kept until the kind 14 it comes before, so the shape and whether it is a standard cursor
-            // change together (PointerPresence.cursorIsAppOwn).
-            pendingCursorKind = Wire.decode(CursorKind.self, from: data)
+            // Whether the cursor is an app's own, for a hovering Pencil's brush outline: the pen is cut
+            // (docs/steps/2026-12-13-desktop-only.md, "Stage 3"), so a stock Mac's kind 50 is read and dropped.
+            break
         case .cursorShape:
-            let kind = pendingCursorKind
-            pendingCursorKind = nil
             guard let (hotspot, size, png) = CursorShapeBlob.decode(data), let image = UIImage(data: png) else { return }
             DispatchQueue.main.async {
                 self.cursorShape = CursorShape(image: image, hotspot: hotspot, size: size)
-                // None before it (a Mac from before kind 50): a standard cursor, as far as the Pencil goes.
-                let appOwn = kind?.standard == false
-                if self.presence.cursorIsAppOwn != appOwn { self.presence.cursorIsAppOwn = appOwn; self.renderPointer() }
             }
         case .macPointer:
             receivePointer(data)

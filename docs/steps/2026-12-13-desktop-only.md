@@ -68,3 +68,44 @@ RemovableVolumesPermission (the Apps list uses it), StreamProtocol's Files.swift
 types; kind numbers stay reserved), PrivacyInfo.xcprivacy's disk-space reasons.
 
 Checks deleted: file-hub, file-store, device-files, files.
+
+## Stage 3: the Apple Pencil as a pen, both sides
+
+Deleted, iOS (with its four pbxproj entries, A045/F045): PenStrokes (with Palm, PenSmoothing, PencilSettings).
+InputOverlay lost `PenLink`, the pen's stroke, hover, smoothing and leave (`pencilHover`, `pencilDown`, `pencilMoved`,
+`pencilUp`, `leaveCheck`, `reading(of:)`), the palm rule on its tap, long press, pan and gestures, and the input
+script's `scriptPen`; StreamClient lost `hostPencil`, `pencilSettings`, `pencilAsPen`, `sendPen`, the palm, `penLink`
+and `fingersSilent`, the `pen@` pointer seed, and kind 50's reading (a stock Mac's is read and dropped); TrackpadView
+lost `fingersSilent` and `palm` (its seven guards); the stream screens no longer pass `pen` or `fingersSilent`;
+the Settings panel lost Pencil Pressure and Tilt and the three rows under it (and `-SillSettingsScroll pencil`);
+ContentView's input script lost its `pen` step. Scripts/harness-photos/pencil-ipad.cases went too.
+
+Deleted, Mac: PenTablet (with PenPoint and PenClock), PenEvents, PenSelfTest, CursorClass, `Sources/PenProbe/` and
+its Package.swift target, the CLI's `--pen-selftest`, the check `pen`. InputInjector lost `pen`, `penStillGoes`, the
+pen's button, tablet, clock (`penClockArrival`, SILL_TEST_PEN_CLOCK) and idle leave, the pen's fields on a pointer
+event and in the input log. StreamServer ignores kind 45 (as kinds 34 and 49) and counts only kind 8 as input; the
+coordinator lost the pen's decode, lock decision, waking, `deliver(pen:)` and `Held.pen`. The window list says
+`pencil` 0: a stock device reads it as a Mac that takes no pen, as one from before pens, so its Pencil goes as kind
+8, the mouse, and with Pencil Pressure and Tilt off (its default) it says only "works as a mouse"; with that switch
+turned on it says "Update Sill on ‹Mac›", which nil says too, so no value avoids it. Kind 50 is no longer sent
+(CursorShapeWatcher no longer classifies cursors): a stock device without it takes every cursor as standard,
+which only a pen's hover read.
+
+Kept on purpose:
+- A Pencil is still the mouse over the picture (InputOverlayView's pointer path, shared with a connected
+  trackpad's clicks): with no pen there, dropping it would leave a Pencil doing nothing. The rule that drops a
+  hover while the Pencil's tip is down (issue #81, a line drawn back to the stroke's start) applied to the mouse
+  too, so it stays, as `pencilTouchDown` in place of PenStrokes' stroke.
+- On the trackpad a `.pencil` touch is still a finger (`TrackpadSurface.fingerTouchTypes`, unchanged), and over
+  the picture it is still handed on (`pointerTouch`). The palm guards removed from TrackpadView were already
+  false whenever the pen switch was off or no Pencil touched: `palm` was `!dragging && fingersSilent(...)`, and
+  `fingersSilent` is false without pen mode. The thumb drag (`thumb`, ThumbDrag) is untouched: the diff of
+  TrackpadView only drops `!palm` from guards and the `palm`/`fingersSilent` lines.
+- PointerPresence's `.pencil` and `.penHover` origins, `pencilShowsPointer` and `cursorIsAppOwn`: the
+  pointer-presence check and its mutants pin them; `.penHover` and `cursorIsAppOwn` are now never set.
+- DisplayWake's `pass(pen:)` and `Button.pen` (the display-wake check pins them; they use only wire types).
+- StreamProtocol's Pen.swift, `WindowList.pencil`, `CursorKind` and kinds 45 and 50 (the wire; numbers stay
+  reserved); LockPolicy's `.cursorKind` cases; SessionLink's count of kind 45 (nothing sends one now);
+  `Scripts/sillclient.py --pen` (a host now ignores what it sends); FullScreen's EdgeDwell `pencil:` (a hovering
+  Pencil never opens the controls).
+- docs/pencil-pressure-plan.md and the older step files, as history.

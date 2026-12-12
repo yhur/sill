@@ -41,8 +41,7 @@ import StreamProtocol
 /// Scrolling, `StreamClient.reverseScrollKey`; Three-Finger Gestures, `StreamClient.gesturesKey`),
 /// and whose gesture rows, as accessibility actions, do their gestures
 /// (`client.sendGesture`), since VoiceOver keeps three fingers for itself; on an iPhone, Keys (Arrow Keys,
-/// `PhoneKeyRow.arrowKeysKey`, #287); on an iPad, Apple Pencil's switches, `PencilSettings`: Pencil Pressure and
-/// Tilt and, while it is on, the three under it; then Take the Tour, App Icon (the Home
+/// `PhoneKeyRow.arrowKeysKey`, #287); then Take the Tour, App Icon (the Home
 /// Screen icon, AppIconPicker), and last this app's version, "Sill 0.6.2 (1400)" (VersionLine).
 struct HostSettingsPanel: View {
     @ObservedObject var client: StreamClient
@@ -115,14 +114,6 @@ struct HostSettingsPanel: View {
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
     /// Hold, Then Drag and Follow the Pointer act in Direct Touch alone: dimmed in Trackpad mode (TouchMode).
     private var directTouchRowsAct: Bool { TouchMode.directTouchRowsAct(TouchMode.stored(touchModeRaw)) }
-    /// This device's switches for the Apple Pencil (docs/pencil-pressure-plan.md §5.4, PencilSettings):
-    /// Pencil Pressure and Tilt, off unless turned on (Noah, 2026-11-18: new behaviour is off unless
-    /// turned on), and under it Ignore Fingers While Drawing (on), Smooth Pencil Lines and Brush Outline
-    /// While Hovering (both off). Read as each stroke or hover begins, never sent.
-    @AppStorage(PencilSettings.pressureKey) private var pencilOn = false
-    @AppStorage(PencilSettings.ignoreFingersKey) private var pencilIgnoresFingers = true
-    @AppStorage(PencilSettings.smoothingKey) private var pencilSmooths = false
-    @AppStorage(PencilSettings.brushOutlineKey) private var pencilOutline = false
     /// This device's hold before a thumbnail's lights (issue #113, ThumbnailHold): 0.5 s unless changed,
     /// read by every bar's thumbnails at once, never sent. Read for its changes; the length through
     /// `ThumbnailHold.seconds(stored:)`, which takes `-Sill.thumbnailHold 0.3`'s string too.
@@ -188,7 +179,6 @@ struct HostSettingsPanel: View {
     /// `vdesk`, to the Virtual Desktop's switch and its footnotes (phase 2b of docs/virtual-desktop-plan.md).
     /// `appicon`, to the App Icon group's title, so a photo shows its categories, and on a tall screen its
     /// footnote and the version under it (docs/app-icons-plan.md).
-    /// `pencil`, to the iPad's Pencil Pressure and Tilt row and the rows under it.
     private static var startsAt: String? {
         #if DEBUG
         switch UserDefaults.standard.string(forKey: "SillSettingsScroll") {
@@ -209,7 +199,6 @@ struct HostSettingsPanel: View {
         case "vdesk"?: return virtualDesktopID
         case "keys"?: return keysGroupID
         case "appicon"?: return appIconID
-        case "pencil"?: return pencilRowID
         default: return nil
         }
         #else
@@ -218,7 +207,6 @@ struct HostSettingsPanel: View {
     }
     private static let gesturesGroupID = "thisDevice"
     private static let keysGroupID = "keys"
-    private static let pencilRowID = "pencil"
     private static let sendAudioID = "sendAudio"
     /// DEBUG `-SillSettingsScroll holddrag`: Hold, Then Drag's switch and its footnote (#292).
     private static let holdThenDragRowID = "holdThenDrag"
@@ -757,7 +745,7 @@ struct HostSettingsPanel: View {
     /// iPad's or after it.
     @ViewBuilder private var devicePart: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // This device's own: its gestures, its Pencil (an iPad's) and its keys.
+            // This device's own: its gestures and its keys.
             thisDevice
             appIcon
             versionLine
@@ -1164,9 +1152,6 @@ struct HostSettingsPanel: View {
         .id(Self.pinchRowID)
         Footnote(text: PinchRouting.footnote(mac: mac, device: device, macTakesPinch: macTakesPinch)
                  + (PinchRouting.rotateRowShown(zoomOnMac: pinchZoomsMac, macTakesPinch: macTakesPinch) ? " " + PinchRouting.rotateFootnote : ""))
-        // The Apple Pencil's switches (an iPad's, #175): after the touch rows, before the Keys group, so they read as
-        // the picture's touch and not as keys.
-        pencil
         keys
     }
 
@@ -1256,40 +1241,6 @@ struct HostSettingsPanel: View {
     /// once Aa sets its text size (or on the virtual display), and that a change applies as the panel
     /// closes (StreamScreen's `largerPictureHeld`).
     static let largerPictureFooter = "Held upright, a window’s picture takes the place of the window thumbnails and reaches down to where the keyboard comes up. The Desktop keeps the thumbnails. Switch windows with Apps: tap an open app again for its next window. To fill the taller picture with a window, set its text size with Aa. A change applies when you close Settings."
-
-    /// This iPad's switches for the Apple Pencil, under the gestures' footnote and in the same group (an
-    /// iPhone has no Pencil, so none there; they move into the whole-screen Settings pane with the rest
-    /// of This iPad). Pencil Pressure and Tilt off, a Pencil is the mouse, as on a Mac that does not take
-    /// a pen; on, with a Mac that takes one, the three under it show, each with its words
-    /// (PencilSettings). None reaches the Mac, and a stroke under way keeps the way it began (PenStrokes).
-    @ViewBuilder private var pencil: some View {
-        if device == "iPad" {
-            Rows {
-                Toggle(isOn: $pencilOn) {
-                    Text(PencilSettings.pressureTitle).foregroundStyle(Palette.text)
-                }
-                .rowFrame()
-            }
-            .id(Self.pencilRowID)
-            Footnote(text: PencilSettings.pressureFootnote(on: pencilOn, hostPencil: client.hostPencil, mac: mac))
-            if PencilSettings(pressure: pencilOn).showsRowsUnder(hostPencil: client.hostPencil) {
-                pencilRow(PencilSettings.ignoreFingersTitle, $pencilIgnoresFingers, PencilSettings.ignoreFingersFootnote)
-                pencilRow(PencilSettings.smoothingTitle, $pencilSmooths, PencilSettings.smoothingFootnote)
-                pencilRow(PencilSettings.brushOutlineTitle, $pencilOutline, PencilSettings.brushOutlineFootnote)
-            }
-        }
-    }
-
-    /// One of the switches under Pencil Pressure and Tilt, with its words.
-    @ViewBuilder private func pencilRow(_ title: String, _ isOn: Binding<Bool>, _ words: String) -> some View {
-        Rows {
-            Toggle(isOn: isOn) {
-                Text(title).foregroundStyle(Palette.text)
-            }
-            .rowFrame()
-        }
-        Footnote(text: words)
-    }
 
     /// What each gesture does on the Mac, and what the row does as an accessibility action: its one
     /// gesture, or, for the Spaces, one action each way (natural direction: a swipe left brings the
