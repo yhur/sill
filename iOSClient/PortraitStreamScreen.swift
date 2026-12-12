@@ -142,20 +142,18 @@ struct PortraitMetrics {
 /// directly like in landscape; the lower half is the machine you drive it with (window bar, key
 /// row, trackpad), the way a folded laptop's bottom half carries them. A phone's (Noah, 2026-09-27)
 /// puts the picture in a fixed 16:10 pane at the top and gives the rest to the controls: row 1
-/// (Apps, Aa, Keyboard, Desktop, Settings), the thumbnails, six keys and a taller trackpad
-/// (`PhonePortraitLayout`). With Larger Picture (the Settings panel's This iPhone; issue #58) the
-/// phone's thumbnails go and the picture grows down to the software keyboard while a window
-/// streams; the Desktop keeps the usual arrangement (`largerKeyboard`; docs/larger-picture-plan.md).
-/// The picture pane, the key row, the trackpad and the drawer are the same views in both; each
+/// (Aa, Keyboard, Desktop, Settings; Apps' slot empty), the thumbnails' row (empty: the window
+/// picker is cut, docs/steps/2026-12-13-desktop-only.md, "Stage 4"), six keys and a taller trackpad
+/// (`PhonePortraitLayout`). Larger Picture (issue #58) acts only while a window streams, which this
+/// fork never does, so the Desktop's usual arrangement is the one (`largerKeyboard` nil).
+/// The picture pane, the key row and the trackpad are the same views in both; each
 /// arrangement places them. Settings is a whole-screen pane over either (StreamScreen's).
 struct PortraitStreamScreen: View {
     @ObservedObject var client: StreamClient
     var metrics: PortraitMetrics = .regular
-    @Binding var drawerOpen: Bool
     @Binding var keyboardShown: Bool
     @Binding var textScale: Double?
     @Binding var scaleOpen: Bool
-    @Binding var windowMenu: UInt32?
     @Binding var latched: KeyModifiers
     /// The part of `latched` a use does not spend: a modifier locked by a long press on its cap (ModifierLock).
     @Binding var locked: KeyModifiers
@@ -164,9 +162,6 @@ struct PortraitStreamScreen: View {
     /// the Settings button, which opens it.
     let settingsOpen: Bool
     let setSettings: (_ open: Bool, _ restoreKeyboard: Bool) -> Void
-    /// The Menus pull-down opened and went (see `StreamScreen.menusOpened`).
-    let menusOpened: () -> Void
-    let menusClosed: () -> Void
     /// The stream panel's size in points, for the viewport `StreamScreen` sends the host.
     let onPanelSize: (CGSize) -> Void
     /// The line over the stream while the link cannot carry the quality, as StreamScreen shows it
@@ -293,21 +288,6 @@ struct PortraitStreamScreen: View {
                     .transition(.opacity)
             }
 
-            // Same order as landscape: the dim goes over the stream so a tap with the drawer
-            // open closes the drawer instead of clicking the Mac. It covers both halves. Never in the swipe
-            // in's preview (nothing is open while the controls are hidden; nor is the picture's place drawn).
-            if drawerOpen, !preview {
-                dim
-
-                drawer
-                    .frame(width: min(380, size.width - 44))
-                    .frame(maxHeight: .infinity)
-                    .padding(.leading, 22)
-                    // Hangs from just under the window bar, so the button that opened it stays visible.
-                    .padding(.top, split.controls + metrics.padTop + metrics.barHeight + 8)
-                    .padding(.bottom, metrics.padBottom)
-                    .transition(.opacity)
-            }
         }
         // The laptop pose with the person's keyboard up: KeyboardFrameMonitor reads where its glass is after
         // each change (a fold among them); nowhere else does it reload anything.
@@ -424,30 +404,13 @@ struct PortraitStreamScreen: View {
         .padding(.bottom, metrics.padBottom)
     }
 
-    /// The same Apps button and thumbnails as landscape, at the board's tighter size, with no
-    /// Keyboard button (it is in the key row) but with the Aa control, whose ruler opens centred on
-    /// it; the strip's end and the Desktop button fade while it is open. `width`: the bar's row.
+    /// The landscape bar's buttons at the board's tighter size, with no Keyboard button (it is in the key
+    /// row) but with the Aa control, whose ruler opens centred on it; the Desktop button fades while it is
+    /// open. The Apps button, the thumbnails and the Menus button are cut (docs/steps/2026-12-13-desktop-only.md,
+    /// "Stage 4"): the buttons keep to the row's trailing end. `width`: the bar's row.
     private func windowBar(width: CGFloat) -> some View {
-        // Apps, Menus, Aa, Desktop, Settings, and the strip: Menus only where the row holds it and
-        // still a whole thumbnail (not in a 320 pt Slide Over).
-        let menusFit = MacMenuButton.fits(width: width, buttons: 5, buttonWidth: metrics.buttonWidth, gap: 12,
-                                          thumbWidth: metrics.thumbWidth)
-        return HStack(spacing: 12) {
-            appsButton()
-
-            windowStrip
-                .opacity(scaleOpen ? 0.2 : 1)      // the slider unfolds over the strip's end
-                .allowsHitTesting(!scaleOpen)
-
-            // The Mac's menus, as in the landscape bar: only while the Mac sent some.
-            if client.menus.hasMenus, menusFit {
-                MacMenuButton(client: client, width: metrics.buttonWidth, height: metrics.buttonHeight,
-                              radius: metrics.buttonRadius, iconSize: metrics.buttonIcon, spacing: metrics.buttonSpacing,
-                              onOpen: menusOpened, onClose: menusClosed)
-                    .opacity(scaleOpen ? 0 : 1)
-                    .allowsHitTesting(!scaleOpen)
-                    .transition(.opacity)
-            }
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
 
             TextScaleControl(scale: $textScale, open: $scaleOpen,
                              width: metrics.buttonWidth, height: metrics.buttonHeight,
@@ -465,7 +428,6 @@ struct PortraitStreamScreen: View {
         }
         .frame(height: metrics.barHeight)
         .animation(.easeOut(duration: 0.16), value: scaleOpen)
-        .animation(.easeOut(duration: 0.18), value: client.menus.hasMenus)
     }
 
     // MARK: A phone held upright
@@ -473,19 +435,15 @@ struct PortraitStreamScreen: View {
     /// Every rect is `PhonePortraitLayout`'s, from this screen's size alone: the picture's pane is
     /// fixed at 16:10, so a 16:9 window gets black bars above and below and nothing under it moves.
     /// Row 1 holds the Keyboard button, which the software keyboard never covers; the keyboard
-    /// covers the trackpad (this screen ignores its safe area, so nothing moves up). The drawer
-    /// hangs under row 1, which stays live and undimmed while it is open, as the landscape bar does;
-    /// the dim covers everything else, so a tap outside closes it and never reaches the Mac.
-    /// Settings covers the whole screen (StreamScreen's pane).
+    /// covers the trackpad (this screen ignores its safe area, so nothing moves up). The thumbnails'
+    /// row stays the layout's, empty (the window picker is cut). Settings covers the whole screen
+    /// (StreamScreen's pane).
     ///
     /// With Larger Picture (`layout.largerPicture`: the switch on while a window streams; the
     /// Desktop, which Aa never resizes, and nothing streaming keep the usual arrangement, so
     /// StreamScreen hands this no keyboard then) there is no thumbnails' row: the picture gets every
     /// point that keeps the key row 10 pt above the software keyboard, its pane at the picture's own
-    /// shape at the top of that room (`pane(video:)`), the trackpad is the keyboard's footprint, and
-    /// the Menus button joins row 1 after Apps. Windows come from Apps (an open app again shows its
-    /// next window) and from the Mac's Window menu; the drawer opens above row 1, over the room
-    /// (`layout.drawer`), so a keyboard up, the Mac's or its own search field's, covers none of it.
+    /// shape at the top of that room (`pane(video:)`), and the trackpad is the keyboard's footprint.
     /// The viewport is the layout's picture in both arrangements (with Larger Picture the whole
     /// room), so the Mac fits a window to all of it; a switch between the Desktop and a window
     /// changes the arrangement and so sends one new viewport, as a rotation does.
@@ -504,16 +462,13 @@ struct PortraitStreamScreen: View {
             // at the picture's shape, which would hold a window at the shape it has); full screen, the room.
             // Never the lifted room: the Mac resizes nothing for a keyboard.
             .onChange(of: hidden ? room.size : layout.picture.size, initial: true) { _, size in onPanelSize(size) }
-            // A thumbnail's lights hang from the strip: as it tucks away they close, rather than wait unseen.
-            .onChange(of: lift.tucked) { _, tucked in if tucked, windowMenu != nil { windowMenu = nil } }
             #if DEBUG
             .modifier(PhoneConsole(layout: layout, lift: lift, span: span, video: client.videoSize, origin: origin, quiet: preview || hidden))
             #endif
     }
 
     /// The software keyboard's top in this screen (`origin`: this screen's in the window, as the keyboard's
-    /// frame is the screen's) while the person's own keyboard is up (`keyboardShown`: never the drawer's
-    /// search field's, never a hardware keyboard's hold), as UIKit last reported it (KeyboardFrameMonitor,
+    /// frame is the screen's) while the person's own keyboard is up (`keyboardShown`: never a hardware keyboard's hold), as UIKit last reported it (KeyboardFrameMonitor,
     /// inside the keyboard's own animation); nil otherwise.
     private func phoneGlass(origin: CGPoint) -> CGFloat? {
         guard keyboardShown, let frame = keyboardFrame.frame else { return nil }
@@ -521,13 +476,14 @@ struct PortraitStreamScreen: View {
     }
 
     private func phoneStack(_ layout: PhonePortraitLayout, lift: PhoneKeyboardLift, span: CGFloat) -> some View {
-        let larger = layout.largerPicture
         // In reading order, which is also top to bottom: the picture, row 1, the strip (none with
         // Larger Picture), the key row, the trackpad. Full screen: the picture alone, at the room; the rows keep
         // their rects for the moment they slide out (and in), so none is ever placed anywhere else. With the
         // keyboard up, where PhoneKeyboardLift puts them (the layout's own while nothing needs to move), the
         // picture's frame at its shape in the room left above them.
-        let rows: [CGRect] = larger ? [lift.row1, lift.keys, lift.trackpad] : [lift.row1, lift.strip, lift.keys, lift.trackpad]
+        // The strip's row is drawn no more (the window thumbnails are cut: docs/steps/2026-12-13-desktop-only.md,
+        // "Stage 4"); its rect stays the layout's, empty, so every check of PhonePortraitLayout still holds.
+        let rows: [CGRect] = [lift.row1, lift.keys, lift.trackpad]
         let rects: [CGRect] = [hidden ? room : lift.frame(video: client.videoSize)] + rows
         return ZStack(alignment: .topLeading) {
             // The swipe in's preview draws the rows with the black they sit on and nothing of the picture's place
@@ -539,66 +495,33 @@ struct PortraitStreamScreen: View {
                 Color.black
             }
 
-            // While the drawer is open VoiceOver skips what it dims (a double-tap there would reach
-            // the Mac, where a tap only closes the drawer): row 1, then the drawer. The drawer covers
-            // the strip but for its first thumbnail's badge, which sticks out past row 1's leading
-            // edge; the strip goes while it is open, so nothing cut shows beside it.
             PhoneRows(size: layout.size, rects: rects) {
                 picturePane(measured: false, keys: ModifierLock.keyRowOnScreen(upright: true, controlsHidden: hidden, rowDisplaced: false))
-                    .accessibilityHidden(drawerOpen)
                 if !hidden {
-                    phoneRow1(layout, menus: larger && client.menus.hasMenus)
+                    phoneRow1(layout)
                         .transition(chromeTransition)
-                    if !larger {
-                        phoneRow2(layout)
-                            .opacity(drawerOpen ? 0 : 1)
-                            .accessibilityHidden(drawerOpen)
-                            .modifier(TuckedAway(tucked: lift.tucked))
-                            .transition(chromeTransition)
-                    }
-                    keyRow(.phone).accessibilityHidden(drawerOpen)
+                    keyRow(.phone)
                         .transition(chromeTransition)
-                    trackpad(verticalSpan: span).accessibilityHidden(drawerOpen)
+                    trackpad(verticalSpan: span)
                         .transition(chromeTransition)
                 }
             }
 
-            // The drawer and its dim follow row 1 when the keyboard lifts it (Apps leaves the keyboard up).
-            if drawerOpen, !preview {
-                ForEach(lift.dim.indices, id: \.self) { index in
-                    dim.placed(lift.dim[index], in: layout.size)
-                }
-                drawer
-                    .modifier(AfterRow1(active: larger))
-                    .placed(lift.drawer, in: layout.size)
-                    .transition(.opacity)
-            }
         }
     }
 
-    /// Row 1: the landscape bar's five, in its order, widened to share the row with the key row's
-    /// whitespace between them (Noah). Aa's ruler unfolds over the row; the other four fade and take
-    /// no touch until it folds. `menus`: Larger Picture's row 1 while the Mac sent menus, the Menus
-    /// button after Apps, six to the row (`buttonsBesideMenus`), where the landscape bar has it.
-    private func phoneRow1(_ layout: PhonePortraitLayout, menus: Bool) -> some View {
-        let width = (menus ? layout.buttonsBesideMenus : layout.buttons)[PhonePortraitLayout.Button.apps.rawValue].width
+    /// Row 1: the landscape bar's buttons, in its order, at the width of the row's five (Apps' slot, the
+    /// first, is empty since the app list is cut: docs/steps/2026-12-13-desktop-only.md, "Stage 4"). Aa's
+    /// ruler unfolds over the row; the other buttons fade and take no touch until it folds.
+    private func phoneRow1(_ layout: PhonePortraitLayout) -> some View {
+        let width = layout.buttons[PhonePortraitLayout.Button.apps.rawValue].width
         return HStack(spacing: PhonePortraitLayout.gap) {
-            appsButton(width: width)
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
-
-            if menus {
-                MacMenuButton(client: client, width: layout.menus.width, height: layout.menus.height,
-                              radius: metrics.buttonRadius, iconSize: metrics.buttonIcon, spacing: metrics.buttonSpacing,
-                              iconBox: PortraitMetrics.phoneIconBox, onOpen: menusOpened, onClose: menusClosed)
-                    .opacity(scaleOpen ? 0 : 1)
-                    .allowsHitTesting(!scaleOpen)
-                    .transition(.opacity)
-            }
+            Color.clear.frame(width: width, height: layout.row1.height)
+                .accessibilityHidden(true)
 
             TextScaleControl(scale: $textScale, open: $scaleOpen,
                              width: width, height: layout.row1.height,
-                             radius: metrics.buttonRadius, pointsPerStep: menus ? layout.rulerStepBesideMenus : layout.rulerStep,
+                             radius: metrics.buttonRadius, pointsPerStep: layout.rulerStep,
                              iconBox: PortraitMetrics.phoneIconBox, iconSpacing: metrics.buttonSpacing,
                              offered: client.textScaleOffersOff, available: client.textScaleSelectable,
                              unavailableHint: client.textScaleUnavailableHint)
@@ -621,29 +544,6 @@ struct PortraitStreamScreen: View {
                 .allowsHitTesting(!scaleOpen)
         }
         .animation(.easeOut(duration: 0.16), value: scaleOpen)
-        .animation(.easeOut(duration: 0.18), value: menus)
-    }
-
-    /// Row 2: the thumbnails, and at the row's end, under Settings, the Menus button while the Mac
-    /// sent menus (`PhonePortraitLayout.menus`), which it takes from the strip's width: next to the
-    /// thumbnails because its menus are the picked window's app's, as in the other bars, and out of
-    /// row 1, whose five share the row (the approved mockup's). The strip still shows a whole
-    /// thumbnail and more on every phone.
-    private func phoneRow2(_ layout: PhonePortraitLayout) -> some View {
-        let menus = client.menus.hasMenus
-        let strip = menus ? layout.stripBesideMenus : layout.strip
-        return ZStack(alignment: .topLeading) {
-            windowStrip.frame(width: strip.width, height: strip.height)
-            if menus {
-                MacMenuButton(client: client, width: layout.menus.width, height: layout.menus.height,
-                              radius: metrics.buttonRadius, iconSize: metrics.buttonIcon, spacing: metrics.buttonSpacing,
-                              iconBox: PortraitMetrics.phoneIconBox, onOpen: menusOpened, onClose: menusClosed)
-                    .offset(x: layout.menus.minX - layout.strip.minX, y: layout.menus.minY - layout.strip.minY)
-                    .transition(.opacity)
-            }
-        }
-        .frame(width: layout.strip.width, height: layout.strip.height, alignment: .topLeading)
-        .animation(.easeOut(duration: 0.18), value: menus)
     }
 
     // MARK: Shared by both
@@ -716,13 +616,6 @@ struct PortraitStreamScreen: View {
         .streamPanelFrame()
     }
 
-    private var windowStrip: some View {
-        WindowStrip(client: client, width: metrics.thumbWidth, height: metrics.thumbHeight,
-                    radius: metrics.thumbRadius, spacing: metrics.thumbSpacing,
-                    pad: metrics.thumbPad, fade: metrics.thumbFade, badge: metrics.badge,
-                    menuFor: $windowMenu)
-    }
-
     /// A key row key keeps what the sprite shows (StreamClient.sendFromKeyRow).
     private func keyRow(_ keys: KeyRow.Keys, hidden: Bool = false) -> some View {
         KeyRow(metrics: metrics, keys: keys, latched: $latched, locked: $locked, keyboardShown: keyboardShown,
@@ -753,26 +646,6 @@ struct PortraitStreamScreen: View {
                  locked: locked,
                  verticalSpan: verticalSpan,
                  sendGesture: { client.sendGesture($0, fingers: $1) })
-    }
-
-    private var drawer: some View { AppDrawer(client: client, drawerOpen: $drawerOpen) }
-
-    /// The drawer's dim: a tap on it closes the drawer instead of clicking the Mac.
-    private var dim: some View {
-        Color.black.opacity(0.58)
-            .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false } }
-            .accessibilityHidden(true)
-            .transition(.opacity)
-    }
-
-    private func appsButton(width: CGFloat? = nil) -> some View {
-        barButton(open: drawerOpen, symbol: "magnifyingglass", label: "Apps", width: width,
-                  accessibilityLabel: drawerOpen ? "Close the app list" : "Open the app list",
-                  action: {
-                      setSettings(false, false)
-                      withAnimation(.easeOut(duration: 0.18)) { drawerOpen.toggle() }
-                  })
     }
 
     /// The Desktop on the Mac's stop it shows, and with two stops or more the next at a tap
@@ -831,35 +704,6 @@ struct PortraitStreamScreen: View {
                 }
             }
         }
-    }
-}
-
-/// Larger Picture's drawer, above row 1, read after it: the accessibility tree orders what is at one
-/// level top to bottom, which would put the whole list before the Apps button that opened it, so a
-/// swipe on from Apps would never reach it. As one container sorted after the rest, VoiceOver reads
-/// row 1, then the list, as under row 1 in every other arrangement.
-private struct AfterRow1: ViewModifier {
-    let active: Bool
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if active {
-            content.accessibilityElement(children: .contain).accessibilitySortPriority(-1)
-        } else {
-            content
-        }
-    }
-}
-
-/// The thumbnails' row while Hide Thumbnails While Typing tucks it away (`PhoneKeyboardLift.tucked`): out of
-/// sight, touch and VoiceOver, and the same view, so its thumbnails' scroll is as it was when it comes back.
-private struct TuckedAway: ViewModifier {
-    let tucked: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(tucked ? 0 : 1)
-            .allowsHitTesting(!tucked)
-            .accessibilityHidden(while: tucked)
     }
 }
 
@@ -961,8 +805,7 @@ private extension View {
 
     /// Hidden from VoiceOver and the other assistive technologies while `hidden`, and otherwise as if the
     /// modifier were not there: an `accessibilityHidden(false)` over the window bar shows what its views
-    /// hide themselves (MacMenuButton's drawn look, an unlabeled element beside "‹App› menus"). The same
-    /// view either way, so what it holds (the thumbnails' scroll, the trackpad) stays. Before iOS 18 (no
+    /// hide themselves. The same view either way, so what it holds (the trackpad) stays. Before iOS 18 (no
     /// `isEnabled:`) nothing: what it hides for, the laptop pose's key row alone (#215), needs the iPhone
     /// Duo's fold, which only iOS 27.1 reports.
     @ViewBuilder func accessibilityHidden(while hidden: Bool) -> some View {

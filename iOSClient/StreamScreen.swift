@@ -102,7 +102,7 @@ enum DuoLayout {
 
 /// Sill's hold on the device's own auto-lock (UIApplication.isIdleTimerDisabled) across its windows
 /// (DeviceIdlePolicy, PR #230). Each window's WindowSessionObserver says which session it shows and
-/// in which UIWindow, both weak as MacMenuHub's are, so a window that closed leaves nothing, whether
+/// in which UIWindow, both weak, so a window that closed leaves nothing, whether
 /// or not its stream screen ran its onDisappear; every look lists them afresh: whether a window's
 /// scene is foreground active now, whether its session is connected and streaming, and when the
 /// person last used it (DeviceIdlePolicy.lastUse: input the person sent the Mac, one of the stream
@@ -198,6 +198,48 @@ final class DeviceIdleTimer {
     #endif
 }
 
+/// A zero-size view beside a session's screen that tells `DeviceIdleTimer` which window shows that
+/// session, when it moves into one (one per scene, next to its StreamClient). It told the iPad's menu
+/// bar too, which is cut (docs/steps/2026-12-13-desktop-only.md, "Stage 4").
+struct WindowSessionObserver: UIViewRepresentable {
+    let client: StreamClient
+
+    func makeUIView(context: Context) -> WindowSessionObserverView {
+        let view = WindowSessionObserverView()
+        view.client = client
+        return view
+    }
+
+    func updateUIView(_ view: WindowSessionObserverView, context: Context) {
+        view.client = client
+    }
+}
+
+final class WindowSessionObserverView: UIView {
+    weak var client: StreamClient? {
+        didSet { if client !== oldValue { report() } }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        report()
+    }
+
+    private func report() {
+        guard let client else { return }
+        DeviceIdleTimer.shared.session(client, window: window)     // auto-lock across windows (PR #230)
+    }
+}
+
 /// The stream screen's coordinate space (`StreamScreen` names it): the stream panel's frame and the
 /// Keyboard toggle's are in it.
 enum ScreenSpace {
@@ -231,7 +273,6 @@ extension View {
 
 struct StreamScreen: View {
     @ObservedObject var client: StreamClient
-    @State private var drawerOpen = false
     @State private var keyboardShown = false
     /// Modifiers held down by the portrait key row until the next key, character or click uses
     /// them. Lives up here so rotating the iPad does not drop a half-typed shortcut: while no key row is on
@@ -252,22 +293,12 @@ struct StreamScreen: View {
     @State private var textScale: Double? = nil
     /// The Aa slider is unfolded (finger down): the bars fade their other buttons meanwhile.
     @State private var scaleOpen = false
-    /// The thumbnail whose traffic-light submenu is open (held for ThumbnailHold's length, 0.5 s unless
-    /// changed in Settings; issue #113). The bars clip their content, so the submenu is drawn by this
-    /// root, anchored to the thumbnail's frame.
-    @State private var windowMenu: UInt32? = nil
-    /// The Settings panel (the Mac's streaming settings) is open. Up here, next to the drawer, so a
+    /// The Settings panel (the Mac's streaming settings) is open. Up here, so a
     /// rotation keeps it open and it re-anchors in the other layout.
     @State private var settingsOpen = false
     /// The keyboard was up (the overlay first responder) when the panel opened: closing the panel
     /// puts it back.
     @State private var keyboardBeforeSettings = false
-    /// The Menus pull-down closed the Settings panel, which had taken the keyboard down: it comes
-    /// back when the pull-down goes (`menusClosed`).
-    @State private var keyboardAfterMenus = false
-    /// The Menus pull-down is open: it takes the arrows and Return itself, so a hardware keyboard's
-    /// hold lets go meanwhile (`keyboardTakers`).
-    @State private var menusOpen = false
     /// Pair This iPad… (the panel's Away from home group): the pairing overlay covers the stream.
     /// Up here, like the panel, so a rotation keeps it. An outside sill://pair link shows the same
     /// overlay with its confirmation.
@@ -319,7 +350,7 @@ struct StreamScreen: View {
     @State private var largerPictureHeld: Bool? = nil
 
     // Full screen (docs/full-screen-plan.md; FullScreenPolicy, FullScreen.swift): Sill's interface hidden, the
-    // picture in the screen's room. Up here, as the drawer is, so a rotation and a trip to another app keep it;
+    // picture in the screen's room. Up here, as Settings is, so a rotation and a trip to another app keep it;
     // a new session's screen (a launch, a reconnect) starts with everything shown, and nothing is stored.
     /// How much of the interface shows.
     @State private var chrome: ChromeLevel = .shown
@@ -360,12 +391,11 @@ struct StreamScreen: View {
     static let fullScreenHintsKey = "Sill.fullScreenHints"
     #if DEBUG
     /// DEBUG only, for the layout harness: start on a given state so a posture can be photographed
-    /// with the drawer already open. `StreamScreen(client:)` still means exactly what it did.
-    init(client: StreamClient, drawerOpen: Bool = false, keyboardShown: Bool = false,
+    /// with Settings already open. `StreamScreen(client:)` still means exactly what it did.
+    init(client: StreamClient, keyboardShown: Bool = false,
          scaleOpen: Bool = false, textScale: Double? = nil, settingsOpen: Bool = false,
          pairingOverlay: Bool = false, scannerOverride: CodeScanner.Mode? = nil) {
         self.client = client
-        _drawerOpen = State(initialValue: drawerOpen)
         _keyboardShown = State(initialValue: keyboardShown)
         _scaleOpen = State(initialValue: scaleOpen)
         _textScale = State(initialValue: textScale)
@@ -517,15 +547,6 @@ struct StreamScreen: View {
             .onPreferenceChange(StreamPanelKey.self) { streamPanel = $0 }
             .onPreferenceChange(KeyboardToggleFrameKey.self) { keyboardToggleFrame = $0 }
             .onChange(of: hiddenRoom.size, initial: true) { _, size in hiddenRoomSize = size }
-            // A thumbnail's lights hang from the strip, which Larger Picture's arrangement has none
-            // of: when the arrangement changes under them (what streams changed, or a turn), they
-            // close rather than wait, unseen, to come back with the strip.
-            .onChange(of: largerKeyboard != nil) { _, _ in
-                #if DEBUG
-                if windowMenu != nil { print("lights: closed, the phone's arrangement changed under them") }
-                #endif
-                closeWindowMenu()
-            }
             // Full screen's edges on the window: the swipe in from the left edge and the pointer at the edge
             // while the interface is hidden (nothing while it shows), the shake, and whether the window covers
             // the screen.
@@ -547,27 +568,17 @@ struct StreamScreen: View {
             #endif
         }
         .background(Color.black)
-        .overlayPreferenceValue(WindowMenuAnchorKey.self) { anchor in
-            if let anchor, let id = windowMenu, let window = client.windows.first(where: { $0.id == id }) {
-                WindowLightsMenu(anchor: anchor, window: window,
-                                 command: { action in client.command(action, window: id); closeWindowMenu() },
-                                 dismiss: closeWindowMenu,
-                                 alwaysBelow: DuoLayout.drawsPhone)
-            }
-        }
-        .animation(.spring(duration: 0.25, bounce: 0.2), value: windowMenu)
         .onChange(of: client.pendingLink) { _, link in
             // An outside link while streaming: the panel and the keyboard go first, as for Pair This iPad….
             if link != nil { openLinkOverlay() }
         }
         .onChange(of: scenePhase) { _, phase in
             // A gesture cut short by a scene change never ends: put the transient UI away.
-            if phase != .active { scaleOpen = false; windowMenu = nil }
+            if phase != .active { scaleOpen = false }
         }
-        // One thing open at a time: the Aa ruler and a thumbnail's traffic lights put Settings away (both are
-        // under the pane while it shows). (Opening Settings closes them, the drawer and the keyboard.)
+        // One thing open at a time: the Aa ruler puts Settings away (it is under the pane while it shows).
+        // (Opening Settings closes it and the keyboard.)
         .onChange(of: scaleOpen) { _, open in if open { closeSettings(.bar) } }
-        .onChange(of: windowMenu) { _, menu in if menu != nil { closeSettings(.bar) } }
         // Full screen takes the whole screen; otherwise the bottom alone, under the home indicator, as before.
         .ignoresSafeArea(edges: chromeHidden ? .all : .bottom)
         .onAppear {
@@ -578,8 +589,8 @@ struct StreamScreen: View {
             // dictation and an input method may revise (#138).
             let proxy = overlay
             client.onCaretMayMove = { [weak proxy] in proxy?.caretMayHaveMoved() }
-            // A fresh connection starts on the Desktop (the client asks for it as soon as the host
-            // reports nothing streaming), so the drawer stays closed until the user opens it.
+            // A fresh connection starts on the Desktop: the client asks for it as soon as the host
+            // reports nothing streaming (DiscoveryPolicy.autoDesktop).
             sendViewport()
             // A link that came in before this connection did waits here now.
             if client.pendingLink != nil { openLinkOverlay() }
@@ -593,7 +604,6 @@ struct StreamScreen: View {
             // Another source, whoever picked it: the whole picture again (a new frame size of the same
             // source keeps the zoom where it is on the pane).
             zoom.reset()
-            if source != .none { withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false } }
             // Another source, whoever picked it: the Mac's caret is in another window (#138). A pick or a
             // launch from this device has let go of what was typed already, before it went out.
             overlay.caretMayHaveMoved()
@@ -642,14 +652,13 @@ struct StreamScreen: View {
         // (docs/remote-bundle-plan.md §7.3).
         .onChange(of: client.remoteRoute) { _, _ in sendViewport() }
         // The link's line over the stream (§6.7): a report arriving or clearing, or the panel, the
-        // drawer or the pairing overlay opening or closing over it.
+        // or the pairing overlay opening or closing over it.
         .onChange(of: linkReportLine, initial: true) { _, _ in updateLinkLine() }
         .onChange(of: linkLineAllowed) { _, _ in updateLinkLine() }
         // The off-console view (docs/off-console-plan.md): VoiceOver hears what the picture is, once, as it comes.
         .onChange(of: client.lockView) { _, on in if on { AccessibilityNotification.Announcement(LockedMac.viewLine).post() } }
         // The bar's own controls used, by a tap or by VoiceOver, Switch Control, Voice Control or
         // Full Keyboard Access (none of which makes a touch): something happening, for its rule.
-        .onChange(of: drawerOpen) { _, _ in client.noteAction() }
         .onChange(of: settingsOpen) { _, _ in client.noteAction() }
         .onChange(of: keyboardShown) { _, _ in client.noteAction() }
         .onChange(of: scaleOpen) { _, _ in client.noteAction() }
@@ -671,13 +680,13 @@ struct StreamScreen: View {
         return AwayCopy.streamLine(link: host?.link, away: host?.away, mac: client.macName.isEmpty ? "the Mac" : client.macName)
     }
 
-    /// Nothing open over the stream: the Settings panel (which has the callout), the drawer, the
-    /// pairing overlay.
-    private var linkLineAllowed: Bool { !settingsOpen && !drawerOpen && !overlayShown }
+    /// Nothing open over the stream: the Settings panel (which has the callout), the pairing
+    /// overlay.
+    private var linkLineAllowed: Bool { !settingsOpen && !overlayShown }
 
-    /// The clipboard's chip shows where the link's line may, and not over a thumbnail's lights or the
-    /// Aa ruler either (the Settings panel has its own Paste).
-    private var clipboardChipAllowed: Bool { linkLineAllowed && windowMenu == nil && !scaleOpen }
+    /// The clipboard's chip shows where the link's line may, and not over the Aa ruler
+    /// either (the Settings panel has its own Paste).
+    private var clipboardChipAllowed: Bool { linkLineAllowed && !scaleOpen }
 
     /// The chip itself on screen, not its note in its place: its time runs only then.
     private var clipboardChipOnScreen: Bool {
@@ -773,10 +782,10 @@ struct StreamScreen: View {
     /// per launch. `-SillKeyboard 1` brings the software keyboard up for real in a live session (the
     /// mock only lights the button, from its init); `-SillKeyboardToggle <s>[,<s>…]` toggles it at
     /// those seconds as the Keyboard button does, a stand-in for a tap. In a live session (the
-    /// normal app with `-SillConnect`, or `-SillLive 1`) `-SillDrawer 1`, `-SillSettings 1` and
+    /// normal app with `-SillConnect`, or `-SillLive 1`) `-SillSettings 1` and
     /// `-SillScaleOpen 1` (with `-SillScale`) open theirs 1.5 s in, once the Desktop has started
     /// (`-SillSettingsCloseAt <s>` closes the panel again s seconds in):
-    /// its start closes a drawer opened before it, and the normal app has no harness to pass them
+    /// the normal app has no harness to pass them
     /// in at the start.
     private func runLaunchArguments() {
         guard !Self.launchArgumentsRan else { return }
@@ -924,9 +933,6 @@ struct StreamScreen: View {
                 client.tapDesktop()
             }
         }
-        if defaults.bool(forKey: "SillDrawer") {
-            after(1.5) { print("harness: the drawer opened"); withAnimation(.easeOut(duration: 0.18)) { drawerOpen = true } }
-        }
         if defaults.bool(forKey: "SillSettings") {
             after(1.5) { print("harness: the Settings panel opened"); openSettings() }
             // `-SillSettingsCloseAt <s>`: closed again s seconds in, as Done does (the clipboard's chip
@@ -1058,8 +1064,6 @@ struct StreamScreen: View {
     }
     #endif
 
-    private func closeWindowMenu() { windowMenu = nil }
-
     /// Pair This iPad…, or an outside link waiting for its confirmation.
     private var overlayShown: Bool { pairingOverlay || client.pendingLink != nil }
 
@@ -1076,8 +1080,6 @@ struct StreamScreen: View {
         var takers: Set<HardwareKeyboardPolicy.Taker> = []
         if settingsOpen { takers.insert(.settings) }
         if overlayShown { takers.insert(.pairing) }
-        if drawerOpen { takers.insert(.drawer) }
-        if menusOpen { takers.insert(.menus) }
         return takers
     }
 
@@ -1108,8 +1110,6 @@ struct StreamScreen: View {
 
     private func putAwayForOverlay() {
         closeSettings(.overlay)
-        withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false }
-        windowMenu = nil
         scaleOpen = false
         overlay.setKeyboard(shown: false)
     }
@@ -1120,16 +1120,13 @@ struct StreamScreen: View {
         PhonePortraitLayout.largerPicture(switchOn: largerPicture, streaming: .init(client.active))
     }
 
-    /// Opens Settings, the whole-screen pane (docs/settings-pane-plan.md): the drawer, the traffic lights and
-    /// the Aa ruler go, and the keyboard goes down: with the overlay not first responder no hardware key
+    /// Opens Settings, the whole-screen pane (docs/settings-pane-plan.md): the Aa ruler goes, and the keyboard goes down: with the overlay not first responder no hardware key
     /// reaches the Mac, and Esc (or ⌘.) reaches the pane's Done instead. It comes up from the bottom edge (a
     /// fade under Reduce Motion). While it is open the arrangement under it keeps the Larger Picture it opened
     /// with (`largerPictureHeld`): a change of the switch, or of what streams, applies as it closes, so the
     /// layouts under the pane never change, and no viewport goes to the Mac, while it shows.
     private func openSettings() {
         guard !settingsOpen else { return }
-        withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false }
-        windowMenu = nil
         scaleOpen = false
         keyboardBeforeSettings = keyboardShown
         overlay.setKeyboard(shown: false)
@@ -1174,30 +1171,6 @@ struct StreamScreen: View {
         }
     }
 
-    /// The Menus pull-down opened: the drawer, a thumbnail's lights and the Settings panel go, one
-    /// thing open at a time; the keyboard stays as it is (the plan's §7.5). The panel had taken it
-    /// down, so it comes back, but only when the pull-down goes: raised now, the software keyboard
-    /// would come up, and key focus move, under the open menu.
-    private func menusOpened() {
-        keyboardAfterMenus = settingsOpen && keyboardBeforeSettings
-        #if DEBUG
-        if settingsOpen { print("menus: the pull-down opened over the Settings panel, which closes; the keyboard " + (keyboardAfterMenus ? "comes back when the pull-down goes" : "was down before it")) }
-        #endif
-        closeSettings(.bar)
-        windowMenu = nil
-        withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false }
-        menusOpen = true
-    }
-
-    private func menusClosed() {
-        #if DEBUG
-        if keyboardAfterMenus { print("menus: the pull-down went; the keyboard back up, as before the Settings panel") }
-        #endif
-        if keyboardAfterMenus { overlay.setKeyboard(shown: true) }
-        keyboardAfterMenus = false
-        menusOpen = false
-    }
-
     // MARK: Full screen
 
     /// The interface is hidden (docs/full-screen-plan.md): the picture alone, in the screen's room.
@@ -1234,7 +1207,7 @@ struct StreamScreen: View {
     private var fullScreenSituation: FullScreenPolicy.Situation {
         FullScreenPolicy.Situation(coversScreen: coversScreen,
                                    streaming: client.active != .none,
-                                   somethingOpen: settingsOpen || drawerOpen || menusOpen || windowMenu != nil || scaleOpen,
+                                   somethingOpen: settingsOpen || scaleOpen,
                                    tour: false,
                                    pairing: overlayShown,
                                    linkLine: linkReportLine != nil,
@@ -1499,20 +1472,18 @@ struct StreamScreen: View {
     private func landscape(bar plain: BarMetrics, width: CGFloat, fold: FoldInfo, screen: CGSize, hidden: Bool = false,
                            room: CGRect = .zero, preview: Bool = false) -> some View {
         // The book pose (docs/iphone-duo-plan.md, (a)): nothing on the fold's band; elsewhere as before.
-        let (bar, stripWidth) = plain.clearing(fold, width: width)
+        // The buttons sit at the bar's trailing end, past the fold's band, so only the bar's numbers are used.
+        let (bar, _) = plain.clearing(fold, width: width)
         return VStack(spacing: 0) {
             if !hidden {
-                TopBar(client: client, metrics: bar, stripWidth: stripWidth, drawerOpen: $drawerOpen,
+                TopBar(client: client, metrics: bar,
                        keyboardShown: $keyboardShown,
-                       textScale: $textScale, scaleOpen: $scaleOpen, windowMenu: $windowMenu,
+                       textScale: $textScale, scaleOpen: $scaleOpen,
                        settingsOpen: settingsOpen,
-                       // Apps, Menus, Aa, Keyboard, Desktop, Settings, and the strip. The Mac's sound has no
-                       // button: Send Audio and Mute are the Settings panel's switches (Noah, 2026-10-27).
-                       menusFit: MacMenuButton.fits(width: width - 2 * bar.padding, buttons: 6, buttonWidth: bar.buttonWidth,
-                                                    gap: bar.gap, thumbWidth: bar.thumbWidth),
+                       // Aa, Keyboard, Desktop, Settings. The Mac's sound has no button: Send Audio and Mute
+                       // are the Settings panel's switches (Noah, 2026-10-27).
                        toggleKeyboard: { overlay.toggleKeyboard() },
-                       setSettings: { setSettings($0, restoreKeyboard: $1) },
-                       menusOpened: menusOpened, menusClosed: menusClosed)
+                       setSettings: { setSettings($0, restoreKeyboard: $1) })
                     .transition(chromeTransition)
             }
             contentArea(screen: screen, hidden: hidden, room: room, preview: preview)
@@ -1523,13 +1494,12 @@ struct StreamScreen: View {
     /// `preview`: full screen's, as `landscape`'s.
     private func portrait(metrics: PortraitMetrics, largerKeyboard: CGFloat? = nil, hidden: Bool = false,
                           room: CGRect = .zero, preview: Bool = false) -> some View {
-        PortraitStreamScreen(client: client, metrics: metrics, drawerOpen: $drawerOpen,
+        PortraitStreamScreen(client: client, metrics: metrics,
                              keyboardShown: $keyboardShown,
-                             textScale: $textScale, scaleOpen: $scaleOpen, windowMenu: $windowMenu,
+                             textScale: $textScale, scaleOpen: $scaleOpen,
                              latched: $latched, locked: $locked, overlay: overlay,
                              settingsOpen: settingsOpen,
                              setSettings: { setSettings($0, restoreKeyboard: $1) },
-                             menusOpened: menusOpened, menusClosed: menusClosed,
                              onPanelSize: { if !preview { panelSize = $0 } },
                              linkLine: streamLine,
                              linkLineLines: streamLineLines,
@@ -1543,7 +1513,7 @@ struct StreamScreen: View {
     /// The stream panel's shape: rounded inside its margin, square while full screen.
     private func streamShape(_ hidden: Bool) -> RoundedRectangle { RoundedRectangle(cornerRadius: hidden ? 0 : 12, style: .continuous) }
 
-    /// Under the bar: the stream panel and the drawer (Settings covers the whole screen: StreamScreen's `body`).
+    /// Under the bar: the stream panel (Settings covers the whole screen: StreamScreen's `body`).
     /// In the swipe in's preview, nothing at
     /// all: it is the picture's place (RevealCut.landscape), so no pane, rim, margin or black can come in with
     /// the bar, by construction (Noah, 2026-11-12: "no bezel gets rendered above or below the controls until
@@ -1617,25 +1587,6 @@ struct StreamScreen: View {
             .padding(hidden ? EdgeInsets(top: room.minY, leading: room.minX, bottom: max(0, screen.height - room.maxY),
                                          trailing: max(0, screen.width - room.maxX))
                             : EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
-
-            // The dim comes after the overlay on purpose: with the drawer open a tap on the dim
-            // closes the drawer instead of clicking the Mac.
-            if drawerOpen {
-                Color.black.opacity(0.58)
-                    .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false } }
-                    .accessibilityHidden(true)
-                    .transition(.opacity)
-
-                AppDrawer(client: client, drawerOpen: $drawerOpen)
-                    .frame(width: 380)
-                    .frame(maxHeight: .infinity)
-                    .padding(.leading, 22)
-                    .padding(.top, 8)
-                    .padding(.bottom, 14)
-                    .transition(.opacity)
-            }
-
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1794,53 +1745,21 @@ struct BarMetrics {
 private struct TopBar: View {
     @ObservedObject var client: StreamClient
     let metrics: BarMetrics
-    /// The book pose: the strip's width, so that it ends short of the fold (BarMetrics.clearing);
-    /// nil: it takes the room there is, as before.
-    var stripWidth: CGFloat? = nil
-    @Binding var drawerOpen: Bool
     @Binding var keyboardShown: Bool
     @Binding var textScale: Double?
     @Binding var scaleOpen: Bool
-    @Binding var windowMenu: UInt32?
     let settingsOpen: Bool
-    /// Whether the bar holds the Menus button and still a whole thumbnail (`MacMenuButton.fits`).
-    let menusFit: Bool
     let toggleKeyboard: () -> Void
     /// Opens or closes the Settings panel; the second argument says whether closing puts the
     /// keyboard back (see `StreamScreen.setSettings`).
     let setSettings: (_ open: Bool, _ restoreKeyboard: Bool) -> Void
-    /// The Menus pull-down opened and went (see `StreamScreen.menusOpened`).
-    let menusOpened: () -> Void
-    let menusClosed: () -> Void
 
     var body: some View {
         HStack(spacing: metrics.gap) {
-            button(open: drawerOpen, symbol: "magnifyingglass", label: "Apps",
-                   accessibilityLabel: drawerOpen ? "Close the app list" : "Open the app list",
-                   action: {
-                       setSettings(false, false)
-                       withAnimation(.easeOut(duration: 0.18)) { drawerOpen.toggle() }
-                   })
-
-            WindowStrip(client: client, width: metrics.thumbWidth, height: metrics.thumbHeight,
-                        radius: metrics.thumbRadius, spacing: metrics.thumbSpacing,
-                        pad: metrics.thumbPad, fade: metrics.thumbFade, menuFor: $windowMenu)
-                .opacity(scaleOpen ? 0.2 : 1)      // the ruler is centred on Aa and reaches over the strip's end
-                .allowsHitTesting(!scaleOpen)
-                .frame(width: stripWidth)
-            // The book pose: the fold's band, and nothing on it, between the strip and the buttons.
-            if stripWidth != nil { Spacer(minLength: 0) }
-
-            // The Mac's menus of the streamed app, next to the thumbnails because they are the picked
-            // window's app's. Only while the Mac sent some, and where the bar holds it: with none the
-            // strip takes its room back.
-            if client.menus.hasMenus, menusFit {
-                MacMenuButton(client: client, width: metrics.buttonWidth, height: metrics.buttonHeight,
-                              spacing: metrics.buttonSpacing, onOpen: menusOpened, onClose: menusClosed)
-                    .opacity(scaleOpen ? 0 : 1)    // under the Aa ruler, as the buttons after Aa
-                    .allowsHitTesting(!scaleOpen)
-                    .transition(.opacity)
-            }
+            // The Apps button, the window thumbnails and the Menus button were here; this fork streams only the
+            // Desktop (docs/steps/2026-12-13-desktop-only.md, "Stage 4"), so the buttons keep to the trailing end,
+            // past the book pose's fold.
+            Spacer(minLength: 0)
 
             // Text size: the host sizes the Mac window to the panel divided by this scale, so a
             // bigger number means a smaller Mac window and bigger text here. The slider unfolds to
@@ -1875,7 +1794,6 @@ private struct TopBar: View {
                 .allowsHitTesting(!scaleOpen)
         }
         .animation(.easeOut(duration: 0.16), value: scaleOpen)
-        .animation(.easeOut(duration: 0.18), value: client.menus.hasMenus)
         .frame(height: metrics.height)
         .padding(.horizontal, metrics.padding)
         // The bar's colour runs to the screen edge; its contents stay inside the safe area.
@@ -2184,615 +2102,7 @@ struct TextScaleControl: View {
     static func label(_ scale: Double) -> String { TextScale.number(scale) }
 }
 
-// MARK: - Window thumbnails
-
-/// The live window thumbnails. Defaults are the roomy top bar's numbers; the compact bars are
-/// tighter (92×58 gap 14 fade 88%, and 80×50 radius 8 gap 12 with a 22 pt badge on the outer
-/// display), so every size travels as a parameter and the thumbnail, its badge and its active halo
-/// stay one view in every posture.
-struct WindowStrip: View {
-    @ObservedObject var client: StreamClient
-    var width: CGFloat = 104
-    var height: CGFloat = 66
-    var radius: CGFloat = 10
-    var spacing: CGFloat = 16
-    /// Room above and below for the badge (6 pt out) and the active halo (5 pt out), which the
-    /// ScrollView would otherwise clip. It is also what makes the strip as tall as its bar.
-    var pad: CGFloat = 10
-    var fade: Double = 0.86
-    var badge: CGFloat = 24
-    /// Which thumbnail has its traffic-light submenu open. Owned by the screen root, which draws
-    /// the submenu outside this clipped strip.
-    @Binding var menuFor: UInt32?
-
-    /// Press and hold a thumbnail for the hold (ThumbnailHold: 0.5 s unless changed in Settings ›
-    /// This iPad or iPhone, 0.2 to 3 s; issue #113, it was a fixed 1.5 s): it starts to wiggle and its traffic
-    /// lights (close, minimize, full screen) appear in a submenu beside it, the way a held Home Screen
-    /// icon offers its menu. Keep holding and move: the submenu goes, the thumbnail lifts and drags
-    /// into a new slot. The arrangement is the device's own, persisted per Mac. A tap selects.
-    ///
-    /// `Sill.thumbnailHold`, read for its changes (the panel's stepper writes it, and this redraws the
-    /// strip, whose thumbnails take the new length at once); the length itself through
-    /// `ThumbnailHold.seconds(stored:)`, since `-Sill.thumbnailHold 0.3` is a string in UserDefaults.
-    @AppStorage(ThumbnailHold.key) private var storedHold = ThumbnailHold.standard
-    private var hold: TimeInterval {
-        _ = storedHold
-        return ThumbnailHold.seconds(stored: UserDefaults.standard.object(forKey: ThumbnailHold.key))
-    }
-    #if DEBUG
-    /// The last length the console was told ("thumbnails: hold 0.5 s"), so a strip that comes and goes
-    /// (a rotation, another bar) says it only when it changes.
-    @MainActor private static var loggedHold: TimeInterval?
-    @MainActor private static func logHold(_ hold: TimeInterval) {
-        guard loggedHold != hold else { return }
-        loggedHold = hold
-        print(ThumbnailHold.consoleLine(hold))
-    }
-    #endif
-    @State private var lifted: UInt32? = nil
-    @State private var liftOffset: CGFloat = 0
-    @State private var liftStartIndex = 0
-
-    var body: some View {
-        let windows = client.orderedWindows
-        let slot = width + spacing
-        let hold = self.hold    // read here, in the body, so a change of the setting redraws the strip
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: spacing) {
-                ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
-                    WindowThumbnail(window: window,
-                                    image: client.thumbnails[window.id],
-                                    icon: client.icons[window.bundleID],
-                                    isActive: client.active == .window(window.id),
-                                    width: width, height: height, radius: radius, badge: badge,
-                                    menuOpen: menuFor == window.id,
-                                    lifted: lifted == window.id,
-                                    onSelect: { client.select(.window(window.id)) },
-                                    onCommand: { client.command($0, window: window.id) },
-                                    onMove: { step in
-                                        client.moveWindow(window.id, to: index + step)
-                                        client.persistWindowOrder()
-                                    })
-                        .overlay {
-                            HoldDragOverlay(minimumHold: hold,
-                                            onTap: { if menuFor != nil { closeMenu() } else { client.select(.window(window.id)) } },
-                                            onHold: { openMenu(for: window.id) },
-                                            onMove: { t in holdMoved(window: window, index: index, count: windows.count, slot: slot, translation: t) },
-                                            onEnd: { holdEnded(window: window) })
-                        }
-                        .offset(x: lifted == window.id ? liftOffset : 0)
-                        .zIndex(lifted == window.id ? 1 : 0)
-                        // The lifted thumbnail follows the finger: its slot change must not animate,
-                        // or the layout springs one way while the compensating offset jumps the other.
-                        .transaction { if lifted == window.id { $0.animation = nil } }
-                }
-            }
-            .padding(.vertical, pad)
-            .padding(.horizontal, 8)
-        }
-        .coordinateSpace(name: "strip")
-        .scrollDisabled(lifted != nil)
-        .frame(maxWidth: .infinity)
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                     .init(color: .black, location: fade),
-                                     .init(color: .clear, location: 1)],
-                             startPoint: .leading, endPoint: .trailing))
-        .onChange(of: client.windows) { _, now in
-            // A window that closed or minimized takes its menu, and any drag, with it.
-            if let id = menuFor, !now.contains(where: { $0.id == id }) { closeMenu() }
-            if let id = lifted, !now.contains(where: { $0.id == id }) {
-                lifted = nil; liftOffset = 0
-                client.persistWindowOrder()
-            }
-        }
-        .onDisappear { lifted = nil; liftOffset = 0 }
-        #if DEBUG
-        // Harness: `-SillWindowMenu 1` opens the first window's submenu at launch.
-        .onAppear {
-            Self.logHold(hold)
-            if UserDefaults.standard.bool(forKey: "SillWindowMenu"), let first = client.orderedWindows.first { menuFor = first.id }
-        }
-        .onChange(of: hold) { _, now in Self.logHold(now) }
-        #endif
-    }
-
-    /// The finger moved while the hold is still down. More than 8 pt lifts the thumbnail and
-    /// drags it; the drag reorders live: crossing the middle of a neighbour swaps slots, and the
-    /// lifted thumbnail's offset is corrected by the slots it has moved so it stays under the finger.
-    private func holdMoved(window: WindowInfo, index: Int, count: Int, slot: CGFloat, translation t: CGSize) {
-        if lifted == nil {
-            guard abs(t.width) > 8 || abs(t.height) > 8 else { return }
-            closeMenu()
-            lifted = window.id
-            liftStartIndex = index
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-        guard lifted == window.id else { return }
-        let shift = Int((t.width / slot).rounded())
-        let target = max(0, min(count - 1, liftStartIndex + shift))
-        if let current = client.orderedWindows.firstIndex(where: { $0.id == window.id }), current != target {
-            UISelectionFeedbackGenerator().selectionChanged()
-            withAnimation(.spring(duration: 0.3, bounce: 0.15)) { client.moveWindow(window.id, to: target) }
-        }
-        liftOffset = t.width - CGFloat(target - liftStartIndex) * slot
-    }
-
-    /// The finger lifted after a hold: drop the thumbnail (the submenu, if open, stays).
-    private func holdEnded(window: WindowInfo) {
-        guard lifted == window.id else { return }
-        withAnimation(.spring(duration: 0.3, bounce: 0.2)) { lifted = nil; liftOffset = 0 }
-        client.persistWindowOrder()
-    }
-
-    private func openMenu(for id: UInt32) {
-        guard menuFor != id else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        menuFor = id
-    }
-
-    private func closeMenu() { menuFor = nil }
-}
-
-/// A thumbnail's touch handling, in UIKit: a tap selects; a hold of `minimumHold` opens the
-/// submenu and keeps tracking the finger, so moving it afterwards drags. UIKit rather than SwiftUI
-/// gestures because a SwiftUI long press sequenced with a drag swallowed plain taps inside the
-/// ScrollView (2026-09-23), and UIKit's long press is exactly the Home Screen mechanic: by the time
-/// it recognizes, the scroll view's pan has already given up, so the drag is ours.
-struct HoldDragOverlay: UIViewRepresentable {
-    /// The hold's length (ThumbnailHold): a change reaches the long press already made, so the
-    /// thumbnails on screen wait the new length from their next press.
-    var minimumHold: TimeInterval
-    var onTap: () -> Void
-    var onHold: () -> Void
-    /// Translation since the hold began, in window coordinates (stable while the view moves).
-    var onMove: (CGSize) -> Void
-    var onEnd: () -> Void
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .clear
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
-        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held(_:)))
-        hold.minimumPressDuration = minimumHold
-        hold.allowableMovement = 12        // more than this before the hold fires is a scroll, not a hold
-        view.addGestureRecognizer(tap)
-        view.addGestureRecognizer(hold)
-        context.coordinator.hold = hold
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.parent = self
-        // Settings › This iPad (or iPhone) changed the hold: this thumbnail's next press waits the new length.
-        if let hold = context.coordinator.hold, hold.minimumPressDuration != minimumHold { hold.minimumPressDuration = minimumHold }
-    }
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    final class Coordinator: NSObject {
-        var parent: HoldDragOverlay
-        /// The thumbnail's long press, for `updateUIView` to give it a new length.
-        weak var hold: UILongPressGestureRecognizer?
-        private var start = CGPoint.zero
-        init(_ parent: HoldDragOverlay) { self.parent = parent }
-
-        @objc func tapped() { parent.onTap() }
-
-        @objc func held(_ g: UILongPressGestureRecognizer) {
-            let p = g.location(in: g.view?.window)
-            switch g.state {
-            case .began: start = p; parent.onHold()
-            case .changed: parent.onMove(CGSize(width: p.x - start.x, height: p.y - start.y))
-            case .ended, .cancelled, .failed: parent.onEnd()
-            default: break
-            }
-        }
-    }
-}
-
-/// The frame of the thumbnail whose submenu is open, reported up to the screen root.
-struct WindowMenuAnchorKey: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        if let next = nextValue() { value = next }
-    }
-}
-
-/// macOS's three lights in a floating submenu beside the held thumbnail: below it when the bar
-/// is at the top of the screen, above it when the bar is at the bottom (portrait's halves), and
-/// always below it on a phone upright, where the strip sits under row 1 and the key row below has
-/// room on every phone (above, it would cover row 1 on the shortest). A tap anywhere else
-/// dismisses it. Drawn by the screen root, over everything.
-struct WindowLightsMenu: View {
-    let anchor: Anchor<CGRect>
-    let window: WindowInfo
-    let command: (WindowCommand.Action) -> Void
-    let dismiss: () -> Void
-    /// Whether a screen of this size always puts the lights below the thumbnail (the phone's
-    /// arrangement); otherwise they go on the side of the screen's middle away from it.
-    var alwaysBelow: (CGSize) -> Bool = { _ in false }
-
-    private static let size = CGSize(width: 214, height: 62)
-    /// The Duo's hinge (iOS 27.1): the lights keep off its fold.
-    @Environment(\.duoEnvironment) private var duoEnvironment
-
-    var body: some View {
-        GeometryReader { proxy in
-            let frame = proxy[anchor]
-            let w = Self.size.width, h = Self.size.height
-            // Off the Duo's fold (iOS 27.1): onto a page beside it, below the thumbnail when above it
-            // would sit on it; elsewhere as before.
-            let at = DuoPosture.lightsMenu(x: min(max(frame.midX, w / 2 + 8), proxy.size.width - w / 2 - 8),
-                                           below: alwaysBelow(proxy.size) || frame.midY < proxy.size.height / 2,
-                                           thumbnail: frame, size: Self.size, gap: 8, screenWidth: proxy.size.width,
-                                           fold: DuoPosture.read(proxy, duoEnvironment).info(in: proxy.size))
-            let below = at.below, x = at.x, y = at.y
-            ZStack {
-                Color.clear.contentShape(Rectangle()).onTapGesture(perform: dismiss)
-                HStack(spacing: 6) {
-                    light(.close, Color(hex: 0xFF5F57), "xmark", "Close")
-                    light(.minimize, Color(hex: 0xFEBC2E), "minus", "Minimize")
-                    light(.fullScreen, Color(hex: 0x28C840), "arrow.up.left.and.arrow.down.right", "Full Screen")
-                }
-                .padding(.horizontal, 10)
-                .frame(width: w, height: h)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Palette.control)
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
-                )
-                .position(x: x, y: y)
-                .transition(.scale(scale: 0.8, anchor: below ? .top : .bottom).combined(with: .opacity))
-            }
-            .accessibilityLabel("\(window.appName) window actions")
-        }
-    }
-
-    private func light(_ action: WindowCommand.Action, _ color: Color, _ symbol: String, _ label: String) -> some View {
-        Button { command(action) } label: {
-            VStack(spacing: 5) {
-                ZStack {
-                    Circle().fill(color).frame(width: 24, height: 24)
-                    Image(systemName: symbol)
-                        .font(.system(size: 10, weight: .heavy))
-                        .foregroundStyle(.black.opacity(0.65))
-                }
-                Text(label)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Palette.barLabel)
-                    .lineLimit(1)
-            }
-            .frame(width: 60)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(label) window")
-    }
-}
-
-private struct WindowThumbnail: View {
-    let window: WindowInfo
-    let image: UIImage?
-    let icon: UIImage?
-    let isActive: Bool
-    let width: CGFloat
-    let height: CGFloat
-    let radius: CGFloat
-    let badge: CGFloat
-    let menuOpen: Bool
-    let lifted: Bool
-    /// VoiceOver's routes to what the finger does with a tap, the hold submenu and the drag.
-    let onSelect: () -> Void
-    let onCommand: (WindowCommand.Action) -> Void
-    let onMove: (Int) -> Void
-
-    var body: some View {
-        // Two stages: one long chain of modifiers here is more than the type checker will take.
-        card
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(window.appName) window: \(window.title)" + (isActive ? ", showing now" : ""))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(.default) { onSelect() }
-            .accessibilityAction(named: "Close window") { onCommand(.close) }
-            .accessibilityAction(named: "Minimize window") { onCommand(.minimize) }
-            .accessibilityAction(named: "Full screen") { onCommand(.fullScreen) }
-            .accessibilityAction(named: "Move left") { onMove(-1) }
-            .accessibilityAction(named: "Move right") { onMove(1) }
-    }
-
-    /// The thumbnail with its badge, halo, wiggle and lift.
-    private var card: some View {
-        let halo = RoundedRectangle(cornerRadius: radius + 5, style: .continuous)
-            .strokeBorder(Palette.accent, lineWidth: 2)
-            .padding(-5)
-        return preview
-            .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-            // The active halo sits under the app badge: the badge's bar-coloured ring then reads as
-            // cutting through the halo, instead of the halo slicing across the icon. It follows the
-            // thumbnail's own radius so both sizes keep the same 3 pt gap.
-            .overlay { if isActive { halo } }
-            // The badge barely scales with the thumbnail; it is the app's identity, not chrome,
-            // so it only shrinks once, to 22 pt, on the outer display's smallest bar.
-            .overlay(alignment: .bottomLeading) { appBadge.offset(x: -6, y: 6) }
-            // Held: the Home Screen wiggle, until the submenu is dismissed. Lifted: bigger, with a shadow.
-            .rotationEffect(.degrees(menuOpen ? 1.8 : 0))
-            .offset(y: menuOpen ? -1 : 0)
-            .animation(menuOpen ? .easeInOut(duration: 0.13).repeatForever(autoreverses: true) : .easeOut(duration: 0.15),
-                       value: menuOpen)
-            .scaleEffect(lifted ? 1.08 : (menuOpen ? 1.04 : 1))
-            .shadow(color: .black.opacity(lifted ? 0.45 : 0), radius: 10, y: 4)
-            .anchorPreference(key: WindowMenuAnchorKey.self, value: .bounds) { menuOpen ? $0 : nil }
-    }
-
-    @ViewBuilder private var preview: some View {
-        if let image {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else {
-            VStack(spacing: 0) {
-                Palette.thumbTitleBar.frame(height: 9)
-                Palette.thumbBody
-            }
-        }
-    }
-
-    /// The app icon, with a 2 pt bar-coloured ring around it so it cuts through the thumbnail's
-    /// edge and its halo instead of sitting on top of them.
-    private var appBadge: some View {
-        let corner = (badge * 0.29).rounded()      // 7 at 24 pt, 6 at 22
-        return AppIcon(image: icon, name: window.appName, size: badge, radius: corner,
-                       fontSize: (badge * 0.42).rounded())
-            .background {
-                RoundedRectangle(cornerRadius: corner + 2, style: .continuous)
-                    .fill(Palette.bar)
-                    .frame(width: badge + 4, height: badge + 4)
-            }
-    }
-}
-
-/// An app icon, or its first two letters while the host has not sent one.
-struct AppIcon: View {
-    let image: UIImage?
-    let name: String
-    let size: CGFloat
-    let radius: CGFloat
-    let fontSize: CGFloat
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                Palette.iconFallback.overlay(
-                    Text(String(name.prefix(2)))
-                        .font(.system(size: fontSize, weight: .semibold))
-                        .foregroundStyle(.white))
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-    }
-}
-
-// MARK: - App drawer
-
-private struct OpenApp: Identifiable {
-    let bundleID: String
-    let name: String
-    let windows: [WindowInfo]
-    var id: String { bundleID }
-}
-
-struct AppDrawer: View {
-    @ObservedObject var client: StreamClient
-    @Binding var drawerOpen: Bool
-    @State private var search = ""
-    /// The search field has the keyboard. Set only by DEBUG `-SillDrawerSearch` (ContentView's
-    /// contract); a tap focuses the field as before.
-    @FocusState private var searchFocused: Bool
-
-    var body: some View {
-        VStack(spacing: 6) {
-            if let why = client.lockWhy, !client.lockView {
-                // A locked Mac sends no windows, apps or icons (its LockPolicy, docs/locked-mac-plan.md),
-                // and launches nothing: one line where they would be.
-                lockedLine(why)
-                Spacer(minLength: 0)
-            } else {
-                // The off-console view (docs/off-console-plan.md): what the picture is, above the open apps; nothing
-                // is launched then, so no All apps.
-                if client.lockView { viewLine }
-                searchField
-                ScrollView {
-                    VStack(spacing: 6) {
-                        if !openApps.isEmpty {
-                            header("Open now")
-                            ForEach(openApps) { app in
-                                DrawerRow(height: 50,
-                                          highlighted: app.bundleID == activeBundleID,
-                                          title: app.name,
-                                          trailing: app.windows.count == 1 ? "1 window" : "\(app.windows.count) windows",
-                                          action: { show(app) }) {
-                                    AppIcon(image: client.icons[app.bundleID], name: app.name,
-                                            size: 32, radius: 9, fontSize: 12)
-                                }
-                            }
-                        }
-                        if !closedApps.isEmpty, !client.lockView {
-                            header("All apps").padding(.top, 2)
-                            ForEach(closedApps) { app in
-                                DrawerRow(height: 46, highlighted: false, title: app.name, trailing: nil,
-                                          action: { launch(app.bundleID) }) {
-                                    AppIcon(image: client.icons[app.bundleID], name: app.name,
-                                            size: 32, radius: 9, fontSize: 12)
-                                }
-                            }
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-            }
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Palette.bar))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-        .shadow(color: .black.opacity(0.65), radius: 30, x: 0, y: 24)
-    }
-
-    /// A locked Mac (`StreamClient.lockWhy`): one line in place of the search field and both lists, read
-    /// by VoiceOver as it is (the lock symbol is not).
-    private func lockedLine(_ why: LockedMac.Why) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: why == .otherUser ? "person.2.fill" : "lock.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.muted)
-                .accessibilityHidden(true)
-            Text(LockedMac.line(mac: client.macName, why: why))
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.control))
-    }
-
-    /// The off-console view's line, in the locked line's look (person.2.fill), read by VoiceOver as it is.
-    private var viewLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "person.2.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.muted)
-                .accessibilityHidden(true)
-            Text(LockedMac.viewPanelLine)
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.control))
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 18))
-                .foregroundStyle(Palette.muted)
-            TextField("", text: $search,
-                      prompt: Text("Search apps on \(client.macName)").foregroundColor(Palette.muted))
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.text)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .accessibilityLabel("Search apps on this Mac")
-                .focused($searchFocused)
-        }
-        .frame(height: 48)
-        .padding(.horizontal, 14)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.control))
-        #if DEBUG
-        .onAppear(perform: searchFromLaunchArguments)
-        #endif
-    }
-
-    #if DEBUG
-    /// `-SillDrawerSearch <text>` (ContentView's contract): the drawer, once open, searches for that
-    /// text with the keyboard up for its field, as a tap and typing would, so a photo shows what the
-    /// keyboard leaves in view of the results.
-    private func searchFromLaunchArguments() {
-        guard let query = UserDefaults.standard.string(forKey: "SillDrawerSearch") else { return }
-        search = query
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            searchFocused = true
-            print("harness: the drawer's search field has the keyboard, searching for \"\(query)\"")
-        }
-    }
-    #endif
-
-    private func header(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Palette.muted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 10)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 2)
-    }
-
-    // MARK: Contents
-
-    /// Running apps, grouped from the window list and kept in its front-to-back order.
-    private var openApps: [OpenApp] {
-        var order: [String] = []
-        var names: [String: String] = [:]
-        var grouped: [String: [WindowInfo]] = [:]
-        for window in client.windows {
-            if grouped[window.bundleID] == nil {
-                order.append(window.bundleID)
-                names[window.bundleID] = window.appName
-            }
-            grouped[window.bundleID, default: []].append(window)
-        }
-        return order.map { OpenApp(bundleID: $0, name: names[$0] ?? $0, windows: grouped[$0] ?? []) }
-            .filter { matches($0.name) }
-    }
-
-    private var closedApps: [AppInfo] {
-        let running = Set(client.windows.map(\.bundleID))
-        return client.apps
-            .filter { !running.contains($0.bundleID) && matches($0.name) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    private var activeBundleID: String? {
-        guard case .window(let id) = client.active else { return nil }
-        return client.windows.first { $0.id == id }?.bundleID
-    }
-
-    private func matches(_ name: String) -> Bool {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        return query.isEmpty || name.range(of: query, options: .caseInsensitive) != nil
-    }
-
-    /// While the Mac opens apps on its Virtual Desktop (HostSettingsState.opensAppsOnVirtualDesktop) and this device streams
-    /// the Desktop, which shows it: an app picked here goes there, the Mac picks nothing, and the device stays where it is.
-    private var opensThere: Bool { client.active == .desktop && client.settings.host?.opensAppsOnVirtualDesktop == true }
-
-    /// An app of All apps opened on the Mac: its first window is picked for this device, as before, so the list stays until
-    /// the picture changes; on the Virtual Desktop nothing is picked, and the list closes at once.
-    private func launch(_ bundleID: String) {
-        let there = opensThere
-        client.launch(bundleID: bundleID)
-        if there { withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false } }
-    }
-
-    /// First window of the app, or the next one if this app is already showing. On the Virtual Desktop, the app is sent as
-    /// a launch instead (`opensThere`): the Mac brings its window over, or forward where it is on it already.
-    private func show(_ app: OpenApp) {
-        if opensThere {
-            launch(app.bundleID)
-            return
-        }
-        guard !app.windows.isEmpty else { return }
-        var target = app.windows[0]
-        if case .window(let id) = client.active,
-           let index = app.windows.firstIndex(where: { $0.id == id }) {
-            target = app.windows[(index + 1) % app.windows.count]
-        }
-        client.select(.window(target.id))
-        withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false }
-    }
-}
+// MARK: - Rows
 
 /// One app row: icon, name, optional trailing count.
 struct DrawerRow<Leading: View>: View {

@@ -109,3 +109,44 @@ Kept on purpose:
   `Scripts/sillclient.py --pen` (a host now ignores what it sends); FullScreen's EdgeDwell `pencil:` (a hovering
   Pencil never opens the controls).
 - docs/pencil-pressure-plan.md and the older step files, as history.
+
+## Stage 4: app windows and the Mac's menus on the iPhone (iOS only)
+
+Deleted (with their four pbxproj entries each, A040–A042/A044 and A113 with their F twins): MacMenuState,
+MacMenuElements, MacMenuHub, MacMenuButton, ThumbnailHold; the checks `menu-state` and `thumbnail-hold`.
+Each was used only by the Menus button, the iPad's menu bar or the window strip. MacMenuHub's two other
+parts: `WindowSessionObserver` (and its view) moved to StreamScreen.swift beside `DeviceIdleTimer`, the one
+it still feeds (auto-lock across windows); `SecondWindow` (`-SillSecondWindow`, a harness for the menu bar
+with two windows) went. SillAppDelegate lost `buildMenu(with:)` and `MacMenuBar`; it keeps the external
+display's scene (ExternalPicture) as it was.
+
+StreamClient lost the menus' state and section (`menus`, the fetches, the press, the subscription at the
+first list, `menusMoved` at a move, `resetMenus` at a tear-down, `-SillMenuPress`), the thumbnails, icons and
+installed apps (`thumbnails`, `icons`, `apps`), the bar's order (`windowOrder`, `orderedWindows`,
+`moveWindow`, `persistWindowOrder`, the `Sill.windowOrder.<Mac>` defaults), `command` (kind 15) and `launch`
+(kind 7). Kinds 3 (thumbnail), 4 (app icon), 5 (app list) and 24 (menu) are read and dropped. Kept:
+`windows` (to tell a closed window), `active`, `select`, `tapDesktop` with `nextDisplay` (kind 47), and the
+automatic Desktop request (`askForDesktopByItself`, `recheckDesktop`, DiscoveryPolicy.autoDesktop) unchanged:
+on a connection's first list with nothing streaming the device asks for the Desktop by itself, as before.
+The hello is unchanged: it never said anything about menus, thumbnails or windows (a Mac sends a device its
+menus only after its kind 27, which this device no longer sends), so a stock Mac serves it as before.
+
+The stream screens: the landscape bar and the halves' window bar lost the Apps button, the strip and the
+Menus button (the remaining buttons, Aa, Keyboard, Desktop, Settings, keep to the trailing end, past the book
+pose's fold); a phone upright lost row 2's strip and Menus button and Apps in row 1 (its slot stays empty, so
+the other four keep their places); the app drawer, its dim, the thumbnails' traffic lights (WindowLightsMenu,
+WindowMenuAnchorKey), WindowStrip, WindowThumbnail, HoldDragOverlay, AppIcon and AppDrawer went. `DrawerRow`
+stays (the connect screen's rows). StreamScreen lost `drawerOpen`, `windowMenu`, `menusOpen` and
+`keyboardAfterMenus` and `-SillDrawer`; HardwareKeyboardPolicy's `.drawer` and `.menus` takers stay, unused,
+as its check compiles them. The Settings panel lost Hold to Show Window Controls, Larger Picture and Hide
+Thumbnails While Typing (all about the thumbnails' row; Larger Picture acted only while a window streams).
+PhonePortraitLayout, PhoneKeyboardLift, BarMetrics and PortraitMetrics are unchanged (their checks pin them):
+the strip's and Menus' rects are laid out and left empty, and `largerPictureOffered` still flows, unread.
+
+Untouched: ExternalDisplay.swift, StreamClient+Viewport.swift, TrackpadView, InputOverlay, PointerPresence,
+the keyboard, clipboard, sound, remote and away dialing, the Duo layouts and full screen.
+
+Not done here (stage 5, the Mac): a stock Mac still sends thumbnails, icons and the app list (read and
+dropped), and the wire's kinds and types stay as they are (Sources/StreamProtocol untouched). The check
+`menus` compiles the Mac's MenuFormat and MenuPolicy, so it stays until stage 5. docs/menu-bar-plan.md and
+the older step files stay as history.

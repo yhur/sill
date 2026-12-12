@@ -27,13 +27,11 @@ import StreamProtocol
 /// revised it on 2026-10-27), with Mute right under it (this device's own of the Mac's sound, off by
 /// default, `StreamClient.soundMuted`, while the Mac has sound, on or off; Noah, 2026-10-27). Errors show
 /// inline, never in alerts. After the Mac's settings come the device's own groups: This iPad (or
-/// iPhone), whose switches are preferences here and send nothing to the Mac (Larger Picture,
-/// `StreamClient.largerPictureKey`,
-/// on an iPhone without a hinge whose picture it makes larger, `largerPictureOffered`; Hide Thumbnails While
-/// Typing, `PhoneKeyboardLift.switchKey`, on every iPhone; Share Clipboard,
+/// iPhone), whose switches are preferences here and send nothing to the Mac (Share Clipboard,
 /// `StreamClient.clipboardKey`, while the Mac shares its clipboard, with the system's Paste for this
-/// device's text; Reverse Scrolling, `StreamClient.reverseScrollKey`; Hold to Show Window Controls, a
-/// stepper, `ThumbnailHold.key`; Three-Finger Gestures, `StreamClient.gesturesKey`), and whose gesture
+/// device's text; Reverse Scrolling, `StreamClient.reverseScrollKey`; Three-Finger Gestures,
+/// `StreamClient.gesturesKey`; Larger Picture, Hide Thumbnails While Typing and Hold to Show Window
+/// Controls went with the window picker, docs/steps/2026-12-13-desktop-only.md, "Stage 4"), and whose gesture
 /// rows, as accessibility actions, do their gestures
 /// `StreamClient.clipboardKey`, while the Mac shares its clipboard, with Paste on ‹Mac› Right Away,
 /// `StreamClient.pasteRightAwayKey`, Include Images, `StreamClient.clipboardImagesKey`, while the Mac
@@ -92,17 +90,11 @@ struct HostSettingsPanel: View {
     /// This device's Rotate on ‹Mac› (PinchRouting): off unless turned on, read as each stroke begins and as a
     /// trackpad's turn begins, never sent.
     @AppStorage(PinchRouting.rotateKey) private var rotateOnMac = PinchRouting.rotateDefault
-    /// This device's switch for Larger Picture (docs/larger-picture-plan.md): off unless turned on,
-    /// read by the stream screen, never sent.
-    @AppStorage(StreamClient.largerPictureKey) private var largerPicture = false
     /// This iPhone's Arrow Keys (#287; PhoneKeyRow.arrowKeysKey): off unless turned on, read by the key row
     /// (the four arrows after shift, in a row that scrolls), never sent; offered on an iPhone alone.
     @AppStorage(PhoneKeyRow.arrowKeysKey) private var arrowKeys = PhoneKeyRow.arrowKeysDefault
     /// Shake to Show Controls (full screen, docs/full-screen-plan.md): on unless turned off, never sent.
     @AppStorage(FullScreenPolicy.shakeKey) private var shakeShowsControls = true
-    /// Whether the switch is offered here, the stream screen's say (`largerPictureOffered`): only on an
-    /// iPhone without a hinge whose picture it makes larger.
-    @Environment(\.largerPictureOffered) private var offersLargerPicture
     /// This device's switch for Hold, Then Drag (issue #178, PR #292; TouchHold): on unless turned off
     /// (`TouchHold.defaultOn`, Noah 2026-11-20), read by the picture's input view as each hold begins, never sent.
     @AppStorage(TouchHold.key) private var holdThenDrag = TouchHold.defaultOn
@@ -114,17 +106,6 @@ struct HostSettingsPanel: View {
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
     /// Hold, Then Drag and Follow the Pointer act in Direct Touch alone: dimmed in Trackpad mode (TouchMode).
     private var directTouchRowsAct: Bool { TouchMode.directTouchRowsAct(TouchMode.stored(touchModeRaw)) }
-    /// This device's hold before a thumbnail's lights (issue #113, ThumbnailHold): 0.5 s unless changed,
-    /// read by every bar's thumbnails at once, never sent. Read for its changes; the length through
-    /// `ThumbnailHold.seconds(stored:)`, which takes `-Sill.thumbnailHold 0.3`'s string too.
-    @AppStorage(ThumbnailHold.key) private var storedThumbnailHold = ThumbnailHold.standard
-    private var thumbnailHold: Double {
-        _ = storedThumbnailHold
-        return ThumbnailHold.seconds(stored: UserDefaults.standard.object(forKey: ThumbnailHold.key))
-    }
-    /// This iPhone's Hide Thumbnails While Typing (PhoneKeyboardLift.switchKey): off unless turned on, read by
-    /// the stream screen held upright while the keyboard is up, never sent; offered on an iPhone alone.
-    @AppStorage(PhoneKeyboardLift.switchKey) private var hideThumbnailsWhileTyping = PhoneKeyboardLift.defaultOn
     /// This device's switch for Follow the Pointer (PR #327, issue #311; StreamZoom.FollowPointer): off
     /// unless turned on, read by the on-screen trackpad at each move of its pointer, never sent.
     @AppStorage(StreamZoom.FollowPointer.key) private var followPointer = StreamZoom.FollowPointer.defaultOn
@@ -189,8 +170,6 @@ struct HostSettingsPanel: View {
         case "follow"?: return followPointerRowID
         case "touch"?: return touchModeRowID
         case "commands"?: return macKeyCommandsRowID
-        case "hold"?: return thumbnailHoldRowID
-        case "typing"?: return hideThumbnailsRowID
         case "clipboard"?: return clipboardRowsID
         case "pinch"?: return pinchRowID
         case "clipboardgroup"?: return clipboardGroupID
@@ -215,13 +194,11 @@ struct HostSettingsPanel: View {
     private static let macKeyCommandsRowID = "macKeyCommands"
     private static let reverseScrollRowID = "reverseScroll"
     private static let followPointerRowID = "followPointer"
-    private static let thumbnailHoldRowID = "thumbnailHold"
     private static let clipboardRowsID = "clipboardPaste"
     private static let pinchRowID = "pinch"
     private static let clipboardGroupID = "clipboardGroup"
     private static let fullScreenRowID = "fullScreen"
     private static let virtualDesktopID = "virtualDesktop"
-    private static let hideThumbnailsRowID = "hideThumbnails"
     private static let appIconID = "appIcon"
     /// `UIAccessibility.isVoiceOverRunning`; DEBUG `-SillVoiceOver 1` says it is, for the harness's
     /// photos of the group's VoiceOver footnote.
@@ -984,28 +961,8 @@ struct HostSettingsPanel: View {
         // Full Screen and Shake to Show Controls here only while the Mac's settings do not show (loading, or a
         // Mac without them): FullScreenPolicy.rowsPlace.
         if fullScreenPlace == .thisDevice { fullScreenRows }
-        if offersLargerPicture {
-            Rows {
-                Toggle(isOn: $largerPicture) {
-                    Text("Larger Picture").foregroundStyle(Palette.text)
-                }
-                .rowFrame()
-            }
-            Footnote(text: Self.largerPictureFooter)
-        }
-        // Hide Thumbnails While Typing (PhoneKeyboardLift), beside Larger Picture: both are about the thumbnails'
-        // row of an iPhone held upright. On every iPhone, the iPhone Duo too (its cover), never on an iPad.
-        if PhoneKeyboardLift.offered(phoneArrangement: DuoLayout.phoneArrangement) {
-            Rows {
-                Toggle(isOn: $hideThumbnailsWhileTyping) {
-                    Text(PhoneKeyboardLift.Copy.title).foregroundStyle(Palette.text)
-                }
-                .padding(.vertical, 6)          // two lines on the Duo's cover and a narrow iPhone
-                .rowFrame()
-            }
-            .id(Self.hideThumbnailsRowID)
-            Footnote(text: PhoneKeyboardLift.Copy.footnote)
-        }
+        // Larger Picture and Hide Thumbnails While Typing were here: both are about the window thumbnails' row of
+        // an iPhone held upright, which this fork has none of (docs/steps/2026-12-13-desktop-only.md, "Stage 4").
         // The clipboard (docs/clipboard-plan.md): only while the Mac says it shares it.
         if ClipboardPolicy.hostTakes(client.hostClipboard) {
             Rows {
@@ -1101,13 +1058,6 @@ struct HostSettingsPanel: View {
         }
         .id(Self.followPointerRowID)
         Footnote(text: StreamZoom.FollowPointer.footnote + (directTouchRowsAct ? "" : " " + TouchMode.followPointerInTrackpadMode))
-        // How long a thumbnail is held before its window's lights show and it can be dragged (issue #113;
-        // Noah, 2026-10-29).
-        Rows {
-            ThumbnailHoldRow(seconds: thumbnailHold) { storedThumbnailHold = $0 }
-        }
-        .id(Self.thumbnailHoldRowID)
-        Footnote(text: ThumbnailHold.footnote)
         Rows {
             Toggle(isOn: $gesturesOn) {
                 Text("Three-Finger Gestures").foregroundStyle(Palette.text)
@@ -1235,12 +1185,6 @@ struct HostSettingsPanel: View {
     /// The Mac's window list said it takes the gestures (`WindowList.gestures`).
     private var macTakesGestures: Bool { (client.hostGestures ?? 0) >= TrackpadGesture.generation }
 
-    /// Under Larger Picture's switch: that it is a window's picture (the Desktop, which Aa never
-    /// resizes, keeps the thumbnails: `PhonePortraitLayout.largerPicture(switchOn:streaming:)`), what
-    /// it gives up, where windows come from instead, that the Mac fits a window to the taller picture
-    /// once Aa sets its text size (or on the virtual display), and that a change applies as the panel
-    /// closes (StreamScreen's `largerPictureHeld`).
-    static let largerPictureFooter = "Held upright, a window’s picture takes the place of the window thumbnails and reaches down to where the keyboard comes up. The Desktop keeps the thumbnails. Switch windows with Apps: tap an open app again for its next window. To fill the taller picture with a window, set its text size with Aa. A change applies when you close Settings."
 
     /// What each gesture does on the Mac, and what the row does as an accessibility action: its one
     /// gesture, or, for the Spaces, one action each way (natural direction: a swipe left brings the
@@ -1488,104 +1432,6 @@ private struct GestureRow: View {
             .foregroundStyle(Palette.muted)
             .frame(width: 24)
             .accessibilityHidden(true)
-    }
-}
-
-/// Hold to Show Window Controls (issue #113; ThumbnailHold): the title, the length beside it ("0.5 s")
-/// and the system's stepper, − and + a tenth of a second a press from 0.2 to 2 s (the capsule on iOS 26
-/// and later), counting whole tenths so no sum of presses drifts off the grid. The title wraps beside the
-/// stepper, as a switch's does, rather than the row stacking: in a panel 340 or 360 pt wide it never fits
-/// on one line beside the value and the stepper (two lines there, three at the larger text sizes). It stays
-/// beside them only while it has room for three lines with every word whole (`ThumbnailHold.titleLines`):
-/// in a narrower panel (a 320 pt iPhone with Display Zoom, an iPad window as narrow as Slide Over) the row
-/// stacks, the title over the length and the stepper, as `AdaptiveRow` does; beside them it ran to four
-/// lines there, and at the larger text sizes to seven, "Win-dow" and "Con-trols" broken (the review,
-/// 2026-10-29).
-///
-/// For VoiceOver one adjustable element: "Hold to show window controls, 0.5 seconds", a swipe up or down a
-/// tenth (`ThumbnailHold.adjusted`). The system's stepper on iOS 27 is two buttons instead, each read with
-/// the whole label and the visible "0.5 s" ("…, 0.5 s, Hold to show window controls, Decrement"), which
-/// says neither the value in words nor what the row is.
-private struct ThumbnailHoldRow: View {
-    let seconds: Double
-    let set: (Double) -> Void
-    /// Measured afresh when the text size changes, as `AdaptiveRow` is.
-    @Environment(\.dynamicTypeSize) private var typeSize
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            stepper {
-                HStack(spacing: 8) {
-                    WrappingTitle {
-                        // Never shown: what the title must have room for beside the stepper.
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(ThumbnailHold.titleLines, id: \.self) { Text($0) }
-                        }
-                        .hidden()
-                        title
-                    }
-                    Spacer(minLength: 8)
-                    value
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                title.fixedSize(horizontal: false, vertical: true)
-                stepper { value }
-            }
-            .padding(.vertical, 8)
-        }
-        .id(typeSize)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ThumbnailHold.spokenTitle)
-        .accessibilityValue(ThumbnailHold.spokenValue(seconds))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: set(ThumbnailHold.adjusted(seconds, up: true))
-            case .decrement: set(ThumbnailHold.adjusted(seconds, up: false))
-            @unknown default: break
-            }
-        }
-        .padding(.vertical, 4)
-        // Never wider than the panel offers it. At the edge of fitting the title beside the stepper, its lines'
-        // widths, rounded to the pixel, can come to a third of a point more than the row was offered (the Duo's
-        // cover upright at xxLarge: 298.333 pt in 298), and `rowFrame`'s frame, a maximum alone, passes that on:
-        // every row of the panel grew by it and the panel's edge moved a pixel past main's (the review,
-        // 2026-10-29). With a minimum too, the frame takes what it is offered, whatever the row asks.
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .rowFrame()
-    }
-
-    private var title: some View { Text(ThumbnailHold.title).foregroundStyle(Palette.text) }
-
-    private var value: some View {
-        Text(ThumbnailHold.valueText(seconds))
-            .monospacedDigit()
-            .foregroundStyle(Palette.muted)
-            .fixedSize()
-    }
-
-    /// The system's stepper over whole tenths, with its label beside it.
-    private func stepper<Label: View>(@ViewBuilder label: () -> Label) -> some View {
-        Stepper(value: Binding(get: { ThumbnailHold.tenths(seconds) }, set: { set(ThumbnailHold.seconds(tenths: $0)) }),
-                in: ThumbnailHold.tenthsRange, label: label)
-    }
-}
-
-/// A title that wraps in the width it is given, as a Text does (the second view), but whose ideal width,
-/// which `ViewThatFits` measures a row by, is the first view's (never shown): the narrowest it may be.
-private struct WrappingTitle: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
-        guard let width = proposal.width else {
-            let floor = subviews[0].sizeThatFits(.unspecified).width
-            return CGSize(width: floor, height: subviews[1].sizeThatFits(ProposedViewSize(width: floor, height: nil)).height)
-        }
-        return subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
-        subviews[0].place(at: bounds.origin, proposal: .zero)
-        subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

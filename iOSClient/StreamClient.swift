@@ -233,10 +233,9 @@ final class StreamClient: ObservableObject {
 
     // Switcher catalog, as the host sends it. Published on main.
     @Published var macName = ""
-    @Published var windows: [WindowInfo] = []          // front to back, in the host's order
-    /// The device's own arrangement of the bar (press, hold and drag), persisted per Mac. Windows
-    /// the user has not arranged follow in the host's order.
-    @Published private(set) var windowOrder: [UInt32] = []
+    /// The Mac's windows, front to back, as its list has them: never shown (this fork streams only the
+    /// Desktop: docs/steps/2026-12-13-desktop-only.md, "Stage 4"), read only to tell a closed window.
+    @Published var windows: [WindowInfo] = []
     /// When the Desktop was last picked on the device's own initiative (see the window list).
     private var lastAutoDesktop: Date = .distantPast
     /// `choicesSent` right after that request: a pick, a launch or a pick made again after a move moves
@@ -271,9 +270,6 @@ final class StreamClient: ObservableObject {
                 }
         }
     }
-    @Published var thumbnails: [UInt32: UIImage] = [:] // by window ID
-    @Published var icons: [String: UIImage] = [:]      // by bundle ID
-    @Published var apps: [AppInfo] = []                // installed apps, for "All apps"
 
     // The Mac's streaming settings (kinds 16 and 17; see the Host settings section below and
     // HostSettingsLedger.swift). Published on main.
@@ -299,26 +295,6 @@ final class StreamClient: ObservableObject {
     /// that must not shrink the timeout back to 4 s. Nil until measured; cleared on tear-down. Read by
     /// the clipboard's Paste too (ClipboardPolicy.receiptWait).
     private(set) var lastRttMaxMs: Int?
-
-    // The Mac's menus (kinds 24, 25 and 27; see the Mac's menus section below, MacMenuState.swift
-    // and MacMenuElements.swift). Main thread.
-    /// This connection's menus: the Mac's top level (the streamed app's menu bar), the menus this
-    /// device asked for and waits on, and the choices it sent. Reset on every tear-down.
-    @Published private(set) var menus = MacMenuState()
-    /// Each opened menu's completion, by its key, until `menus` settles it: exactly once.
-    private var menuCompletions: [Int: (MacMenuState.Content) -> Void] = [:]
-    private var menuKey = 0
-    /// The next kind 25 or 27's token: strictly increasing for the life of the process, never reset,
-    /// as the settings' are, so an answer can never be taken for one to an earlier connection's.
-    private var menuToken = 1
-    /// The waiting fetches' timeout check (one at a time, for the oldest).
-    private var menusExpiry: DispatchWorkItem?
-    #if DEBUG
-    /// What each waiting completion opened, for the console ("menus: File (2) in 41 ms, 24 items").
-    private var menuAsked: [Int: (title: String, id: String, at: Double)] = [:]
-    /// `-SillMenuPress` has run on this client.
-    private var menuPressArgumentDone = false
-    #endif
 
     /// Pixel size of the frames the host is sending, from the HEVC parameter sets. Input positions
     /// are fractions of this, so the overlay needs it to letterbox touches the way the layer does.
@@ -2649,10 +2625,6 @@ final class StreamClient: ObservableObject {
         // restarts); through `sendViewport` it becomes `lastViewport`, and the Mac finds it unchanged.
         if let v = kind == .fromRemote ? (homeMoveViewport ?? lastViewport) : lastViewport { sendViewport(v) }
         if kind == .fromRemote { homeMoveViewport = nil }
-        // The Mac sends its menus only to a connection that asked, and answers a request on the
-        // connection it came on, which the session no longer reads: the menus waiting settle, and
-        // the new connection asks for the top level (the same Mac: its menus stay meanwhile).
-        menusMoved()
         // The Mac keeps the clipboard's subscription per connection: the new one subscribes too.
         clipboardMoved()
         if fenced {
@@ -3598,9 +3570,6 @@ final class StreamClient: ObservableObject {
         lockShadeExpiry = nil
         queue.async { [weak self] in self?.lockListed = false; self?.offConsoleListed = false; self?.unlockWaitsForKeyframe = false }
         active = .none
-        thumbnails = [:]
-        icons = [:]
-        apps = []
         videoSize = .zero
         displayView.clear()
         // Nor an interruption of its picture: the next session's starts afresh.
@@ -3615,9 +3584,6 @@ final class StreamClient: ObservableObject {
         settingsExpiry?.cancel()
         settingsExpiry = nil
         lastRttMaxMs = nil
-        // Nor its menus: an open one says "Not connected.", the button goes, and the iPad's bar
-        // loses the Mac's menus at its next rebuild.
-        resetMenus()
         // Nor its sound: the engine stops, and the next session's floor and cover start afresh.
         sound.sessionEnded()
         // Nor the clipboard's subscription, its chip or its note.
@@ -3741,58 +3707,6 @@ final class StreamClient: ObservableObject {
         }
         desktopRecheck = work
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
-    }
-
-    /// The bar's long-press menu: close, minimize or full-screen a window on the Mac.
-    func command(_ action: WindowCommand.Action, window id: UInt32) {
-        noteAction()
-        onCaretMayMove?()
-        sendAfterInput(.windowCommand, Wire.encode(WindowCommand(id: id, action: action)))
-    }
-
-    // MARK: Bar order
-
-    /// `windows` in the device's arrangement: arranged ones first, the rest in the host's order.
-    var orderedWindows: [WindowInfo] {
-        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
-        let arranged = windowOrder.compactMap { byID[$0] }
-        let rest = windows.filter { !windowOrder.contains($0.id) }
-        return arranged + rest
-    }
-
-    /// Moves a window to `index` of the arranged bar (a drag in progress). Main thread.
-    func moveWindow(_ id: UInt32, to index: Int) {
-        noteAction()
-        var order = orderedWindows.map(\.id)
-        guard let from = order.firstIndex(of: id), index >= 0, index < order.count, from != index else { return }
-        order.remove(at: from)
-        order.insert(id, at: index)
-        windowOrder = order
-    }
-
-    /// Saves the arrangement for this Mac (called when a drag ends). Stale ids are kept: a window
-    /// that comes back keeps its place; the list is capped so it cannot grow without bound.
-    func persistWindowOrder() {
-        guard !macName.isEmpty else { return }
-        let live = Set(windows.map(\.id))
-        let kept = windowOrder.filter { live.contains($0) } + windowOrder.filter { !live.contains($0) }
-        windowOrder = Array(kept.prefix(64))
-        UserDefaults.standard.set(windowOrder.map { Int($0) }, forKey: Self.orderKey(for: macName))
-    }
-
-    private func loadWindowOrder() {
-        let saved = UserDefaults.standard.array(forKey: Self.orderKey(for: macName)) as? [Int] ?? []
-        windowOrder = saved.map { UInt32(truncatingIfNeeded: $0) }
-    }
-
-    private static func orderKey(for mac: String) -> String { "Sill.windowOrder." + mac }
-
-    /// Ask the host to launch an installed app; the host selects its first window itself.
-    func launch(bundleID: String) {
-        noteAction()
-        choicesSent += 1   // the host picks the launched app's window: a choice, like a pick
-        onCaretMayMove?()
-        sendAfterInput(.launchApp, Wire.encode(LaunchApp(bundleID: bundleID)))
     }
 
     /// Send one input event to the Mac. Safe to call from the main thread; the work hops to the
@@ -4308,22 +4222,16 @@ final class StreamClient: ObservableObject {
                     self.moveToNetworkIfListed()
                     self.followBestPath()
                     self.moveHomeIfListed()
-                    // Once per connection, now that the Mac has let this device in: the Mac's menus,
-                    // their top level now and again whenever it changes (a Mac from before them skips it).
-                    self.subscribeToMenus()
                     #if DEBUG
                     InputScript.sessionListed(self)   // -SillInputScript: its clock starts here
                     SettingsScript.sessionListed(self)   // -SillSettingsScript: and this one's
                     if let test = UserDefaults.standard.string(forKey: "SillMoveHomeTest") { self.beginMoveHomeTest(test) }
                     #endif
                 }
-                if self.macName != list.macName { self.macName = list.macName; self.loadWindowOrder() }
+                if self.macName != list.macName { self.macName = list.macName }
                 let previous = self.active
                 self.windows = list.windows
                 self.active = list.active
-                // Forget thumbnails for windows that are gone.
-                let live = Set(list.windows.map(\.id))
-                self.thumbnails = self.thumbnails.filter { live.contains($0.key) }
                 // The first list after a move without a fence: if the Mac stopped the stream meanwhile,
                 // what this device was watching is picked again (`resumeSource`).
                 if let resume = self.resumeSource {
@@ -4381,17 +4289,10 @@ final class StreamClient: ObservableObject {
                     }
                 }
             }
-        case .thumbnail:
-            guard let (windowID, jpeg) = ImageBlob.decodeThumbnail(data),
-                  let image = UIImage(data: jpeg) else { return }
-            DispatchQueue.main.async { self.thumbnails[windowID] = image }
-        case .appIcon:
-            guard let (bundleID, png) = ImageBlob.decodeIcon(data),
-                  let image = UIImage(data: png) else { return }
-            DispatchQueue.main.async { self.icons[bundleID] = image }
-        case .appList:
-            guard let apps = Wire.decode([AppInfo].self, from: data) else { return }
-            DispatchQueue.main.async { self.apps = apps }
+        case .thumbnail, .appIcon, .appList:
+            // Window thumbnails, app icons and the installed apps were the window picker's: this fork shows only
+            // the Desktop (docs/steps/2026-12-13-desktop-only.md, "Stage 4"), so a stock Mac's are read and dropped.
+            break
         case .cursorKind:
             // Whether the cursor is an app's own, for a hovering Pencil's brush outline: the pen is cut
             // (docs/steps/2026-12-13-desktop-only.md, "Stage 3"), so a stock Mac's kind 50 is read and dropped.
@@ -4467,15 +4368,9 @@ final class StreamClient: ObservableObject {
             // does is ignored.
             break
         case .macMenu:
-            // The Mac's menus: a top level, or the answer to one of this connection's kind 27s or 25s
-            // (MacMenuState). One that does not decode is dropped: its completion times out.
-            guard let menu = Wire.decode(MacMenu.self, from: data) else { return }
-            let from = connection
-            DispatchQueue.main.async {
-                // A replaced connection's answer must not settle, or describe, the next one's menus.
-                guard self.connection === from else { return }
-                self.receiveMenus(menu)
-            }
+            // The Mac's menus are cut from this fork (docs/steps/2026-12-13-desktop-only.md, "Stage 4"): it never
+            // asks for them (kind 27), so a stock Mac sends none; one that comes is read and dropped.
+            break
         default:
             break // client → host kinds, and anything a newer host invents
         }
@@ -4781,248 +4676,6 @@ extension StreamClient {
               let number = UInt16(raw[raw.index(after: colon)...]),
               let port = NWEndpoint.Port(rawValue: number) else { return nil }
         return .hostPort(host: NWEndpoint.Host(String(raw[..<colon])), port: port)
-    }
-    #endif
-}
-
-// MARK: - The Mac's menus
-
-extension StreamClient {
-    /// The subscription: a kind 27 without an id, once per connection at its first window list (and
-    /// on a move's new connection). The Mac then sends its top level and every later one; a Mac from
-    /// before the menus skips it and sends nothing, so no Menus button shows. Main thread.
-    func subscribeToMenus() {
-        send(.fetchMenu, payload: Wire.encode(FetchMenu(token: nextMenuToken())))
-    }
-
-    /// A menu of the top level opened, in the iPad's bar or the Menus button's pull-down: built as
-    /// `id` under `title` from the top level of `builtVersion` (another session's, perhaps), it asks
-    /// by its title when the current top level's menu there has another (MacMenuState rule 11),
-    /// since UIKit rebuilds the bar lazily. With no menu of that title now, the menus changed, and
-    /// the bar is asked for a rebuild again. `completion` runs once, on the main queue. Main thread.
-    func fetchTopMenu(id: String, title: String, builtVersion: Int, completion: @escaping (MacMenuState.Content) -> Void) {
-        guard let current = menus.version else { completion(.message(MacMenuState.notConnected)); return }
-        guard let asked = menus.barMenuID(builtID: id, title: title) else {
-            #if DEBUG
-            print("menubar: \(title) was built from version \(builtVersion); version \(current) has none")
-            #endif
-            completion(.message(MacMenuState.changedNote))
-            MacMenuHub.shared.menusChanged(self)
-            return
-        }
-        #if DEBUG
-        if builtVersion != current || asked != id { print("menubar: \(title) was built from version \(builtVersion) as \(id); asked as \(asked) in version \(current)") }
-        #endif
-        fetchMenu(id: asked, version: current, title: title, completion: completion)
-    }
-
-    /// A submenu of a fetched menu opened: asked in the version its row came in. Main thread.
-    func fetchMenu(_ row: MacMenuState.Row, completion: @escaping (MacMenuState.Content) -> Void) {
-        guard let id = row.id else { completion(.message(MacMenuState.changedNote)); return }
-        fetchMenu(id: id, version: row.version, title: row.title, completion: completion)
-    }
-
-    private func fetchMenu(id: String, version: Int?, title: String, completion: @escaping (MacMenuState.Content) -> Void) {
-        menuKey += 1
-        let key = menuKey
-        let token = menuToken
-        let now = ProcessInfo.processInfo.systemUptime
-        switch menus.fetch(id, title: title, version: version, key: key, token: token, now: now) {
-        case .send(let request):
-            menuToken += 1
-            menuCompletions[key] = completion
-            #if DEBUG
-            menuAsked[key] = (title, id, now)
-            #endif
-            send(.fetchMenu, payload: Wire.encode(request))
-            scheduleMenusExpiry()
-        case .joined:
-            menuCompletions[key] = completion
-            #if DEBUG
-            menuAsked[key] = (title, id, now)
-            #endif
-        case .settled(let content):
-            completion(content)
-        }
-    }
-
-    /// An item chosen in a menu: a kind 25 with the version its row came in and the title shown, or
-    /// a refusal told at once (the app not answering on the Mac). Main thread.
-    func pressMenuItem(_ row: MacMenuState.Row) {
-        switch menus.press(row, token: menuToken) {
-        case .send(let request)?:
-            menuToken += 1
-            onCaretMayMove?()
-            sendAfterInput(.pressMenuItem, Wire.encode(request))
-            #if DEBUG
-            print("menus: chose \(row.title) (\(request.id ?? ""))")
-            #endif
-        case .refused(let refusal)?:
-            menuRefused(refusal)
-        case nil:
-            break
-        }
-    }
-
-    /// A kind 24 from the Mac, on this connection. Main thread.
-    private func receiveMenus(_ m: MacMenu) {
-        let (done, topChanged, refusal) = menus.receive(m, now: ProcessInfo.processInfo.systemUptime)
-        finishMenus(done)
-        if topChanged {
-            #if DEBUG
-            let count = menus.menus.count
-            let what = count == 0 && menus.app == nil ? "none" : "\(menus.app ?? "?"), \(count) menu\(count == 1 ? "" : "s")"
-            print("menus: \(what) (version \(menus.version.map(String.init) ?? "?"))"
-                  + (menus.stale ? ", stale" : "") + (menus.note.map { ": \($0)" } ?? ""))
-            pressFromLaunchArgument()
-            #endif
-            MacMenuHub.shared.menusChanged(self)
-        }
-        if let refusal { menuRefused(refusal) }
-        scheduleMenusExpiry()
-    }
-
-    /// A choice not made: the warning haptic (iPhones; an iPad has no Taptic Engine) and VoiceOver's
-    /// announcement. Nothing on screen: the Mac's picture says what happened (plan's Q9).
-    private func menuRefused(_ refusal: MacMenuState.Refusal) {
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        UIAccessibility.post(notification: .announcement, argument: refusal.announcement)
-        #if DEBUG
-        print(refusal.byMac ? "menus: the Mac refused \(refusal.title) (\(refusal.id)): \(refusal.note)"
-                            : "menus: not sent: \(refusal.title) (\(refusal.id)): \(refusal.note)")
-        #endif
-    }
-
-    /// Runs the completions `menus` settled, each once.
-    private func finishMenus(_ done: [MacMenuState.Done]) {
-        for d in done {
-            #if DEBUG
-            if let asked = menuAsked.removeValue(forKey: d.key) {
-                let ms = Int(((ProcessInfo.processInfo.systemUptime - asked.at) * 1000).rounded())
-                switch d.content {
-                case .sections(let sections, let more):
-                    let items = sections.flatMap { $0 }.filter { $0.kind != .note }.count
-                    print("menus: \(asked.title) (\(asked.id)) in \(ms) ms, \(items) item\(items == 1 ? "" : "s")" + (more > 0 ? ", \(more) more" : ""))
-                case .message(let text):
-                    print("menus: \(asked.title) (\(asked.id)) after \(ms) ms: \(text)")
-                }
-            }
-            #endif
-            menuCompletions.removeValue(forKey: d.key)?(d.content)
-        }
-    }
-
-    /// How long an opened menu waits for the Mac: 4 s, or four of the worst recent round trips on a
-    /// slow link, as a settings pick does.
-    private var menusTimeout: Double { settingsTimeout }
-
-    /// Arms the timeout check for the oldest waiting fetch, replacing any armed one.
-    private func scheduleMenusExpiry() {
-        menusExpiry?.cancel()
-        menusExpiry = nil
-        guard let oldest = menus.oldestWait else { return }
-        let work = DispatchWorkItem { [weak self] in self?.expireMenus() }
-        menusExpiry = work
-        let due = oldest + menusTimeout + 0.05 - ProcessInfo.processInfo.systemUptime
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, due), execute: work)
-    }
-
-    /// Menus the Mac never answered: "‹Mac› didn’t answer. Open the menu again."
-    private func expireMenus() {
-        finishMenus(menus.expire(now: ProcessInfo.processInfo.systemUptime, timeout: menusTimeout, mac: macName))
-        scheduleMenusExpiry()
-    }
-
-    /// The connection ended: every open menu says "Not connected.", and nothing of the Mac's menus is
-    /// kept. From `tearDown`. Main thread.
-    func resetMenus() {
-        finishMenus(menus.reset())
-        // Every completion is the state's, so none is left; one that were would wait for ever.
-        let left = menuCompletions
-        menuCompletions = [:]
-        for (_, completion) in left { completion(.message(MacMenuState.notConnected)) }
-        menusExpiry?.cancel()
-        menusExpiry = nil
-        #if DEBUG
-        menuAsked = [:]
-        #endif
-        MacMenuHub.shared.menusChanged(self)
-    }
-
-    /// A move handed the session to its new connection (`finishMove`): what waits settles, and the
-    /// new connection subscribes. Main thread.
-    func menusMoved() {
-        finishMenus(menus.connectionReplaced())
-        scheduleMenusExpiry()
-        subscribeToMenus()
-    }
-
-    private func nextMenuToken() -> Int {
-        defer { menuToken += 1 }
-        return menuToken
-    }
-
-    #if DEBUG
-    /// A menu or item by its titles from the top level ("File/Save"), each level fetched as a tap on
-    /// it would fetch it: the harness's way to open a submenu or choose an item without a tap. The
-    /// row, and the top level's version when it is one of the Mac's menus; nil when a title is not
-    /// there.
-    func resolveMenuPath(_ titles: [String], completion: @escaping ((row: MacMenuState.Row, topLevelVersion: Int?)?) -> Void) {
-        guard let first = titles.first, let version = menus.version,
-              let top = menus.menus.first(where: { $0.title == first }) else { completion(nil); return }
-        var found: (row: MacMenuState.Row, topLevelVersion: Int?) = (top, version)
-        func step(_ rest: ArraySlice<String>) {
-            guard let next = rest.first else { completion(found); return }
-            let open: (MacMenuState.Content) -> Void = { content in
-                guard case .sections(let sections, _) = content,
-                      let row = sections.flatMap({ $0 }).first(where: { $0.title == next }) else { completion(nil); return }
-                found = (row, nil)
-                step(rest.dropFirst())
-            }
-            if let v = found.topLevelVersion, let id = found.row.id {
-                fetchTopMenu(id: id, title: found.row.title, builtVersion: v, completion: open)
-            } else {
-                fetchMenu(found.row, completion: open)
-            }
-        }
-        step(titles.dropFirst())
-    }
-
-    /// Why the harness must not open menus by their path or choose an item in this session
-    /// (`-SillMenusOpen 'File/…'`, `-SillMenuPress`), or nil when it may: the mock's menus, or the
-    /// test app's (Scripts/menufixture.swift) through a test host, a session dialled to a loopback
-    /// address whose Mac's window list gives no version (SillHost; Sill.app always gives one) and
-    /// whose top level is menufixture's. Never a real Mac's menus: a choice there is made in whatever
-    /// app it streams, and each menu opened is validated by that app.
-    var menuHarnessRefusal: String? {
-        guard connection != nil else { return nil }
-        if let why = InputScript.refusal(endpoint: connection?.endpoint, hostVersion: hostVersion) {
-            return why.replacingOccurrences(of: ", which posts input to this Mac", with: "")
-        }
-        guard menus.app == "menufixture" else { return "the menus are \(menus.app ?? "no app")'s, not the test app's (menufixture)" }
-        return nil
-    }
-
-    /// `-SillMenuPress 'File/Save'`: once the first top level is in, the item at that path is chosen
-    /// as a tap on it would choose it (the menus on the way fetched, the kind 25 sent), once per
-    /// client. The harness cannot tap; against a synthetic host with SILL_TEST_MENU_PID this is the
-    /// fixture's item pressed through the host. Only where `menuHarnessRefusal` lets it.
-    private func pressFromLaunchArgument() {
-        guard !menuPressArgumentDone, menus.version != nil, !menus.menus.isEmpty,
-              let raw = UserDefaults.standard.string(forKey: "SillMenuPress"), !raw.isEmpty else { return }
-        menuPressArgumentDone = true
-        if let why = menuHarnessRefusal {
-            print("menus: harness: -SillMenuPress \(raw) refused: \(why)")
-            return
-        }
-        let path = raw.split(separator: "/").map { String($0) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.resolveMenuPath(path) { [weak self] found in
-                guard let self else { return }
-                guard let found, found.row.kind == .item else { print("menus: harness: nothing to choose at \(path.joined(separator: " › "))"); return }
-                self.pressMenuItem(found.row)
-            }
-        }
     }
     #endif
 }

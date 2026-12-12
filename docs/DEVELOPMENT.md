@@ -1162,22 +1162,8 @@ in `Tests/checks/protocol`.
 
 ## Holding a window's thumbnail
 
-Touch and hold a window's thumbnail in the bar and its lights show beside it
-(close, minimize, full screen), as a held Home Screen icon offers its menu;
-keep holding and drag to move the thumbnail to another place in the bar. How
-long the hold is, Hold to Show Window Controls in the Settings panel's This
-iPad group (This iPhone on a phone; issue #113), goes from 0.2 to 2 s in tenths
-of a second with the stepper's − and +, and is 0.5 s unless changed, as iOS's
-own long press is (it was a fixed 1.5 s). It is the device's own
-(`Sill.thumbnailHold`, a Double in seconds), never sent to the Mac, so it works
-with every Sill for Mac. Every bar's thumbnails (sideways, an iPad's window bar
-upright, a phone's row 2) take a change at once, the drag's start with it; the
-drag's own rules (12 pt before the hold is a scroll of the strip, 8 pt after
-it lifts the thumbnail) and the picture's long press (a right click, or with
-Hold, Then Drag on a right click or a drag, 0.45 s) do not change. VoiceOver reads the row as "Hold to show window controls, 0.5
-seconds", adjustable: a swipe up or down is a tenth.
-`iOSClient/ThumbnailHold.swift` is the rule, checked in
-`Tests/checks/thumbnail-hold`.
+Cut from this fork with the window thumbnails (docs/steps/2026-12-13-desktop-only.md, "Stage 4"):
+the device streams only the Desktop, so there is no strip, no hold and no stepper.
 
 ## Holding on the picture
 

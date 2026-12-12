@@ -27,13 +27,9 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
-        // Tells MacMenuHub which window shows this session: the iPad's menu bar shows its menus while
-        // it is the app's one window.
+        // Tells DeviceIdleTimer which window shows this session (auto-lock across windows).
         .background(WindowSessionObserver(client: client))
         .onAppear {
-            #if DEBUG
-            SecondWindow.openFromLaunchArgument()   // -SillSecondWindow 1
-            #endif
             client.startBrowsing()
             client.startRemote()                 // saved Macs without a key are cleared; DEBUG pairing arguments
             #if DEBUG

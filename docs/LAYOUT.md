@@ -1140,8 +1140,9 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   result carried while the same browser lists it, forgotten once it leaves and when a browser is made
   again (`rowRecords`, `RowRecordKey`: the cable pulled, 2026-10-27); pure, checked with swiftc),
   `StreamScreen`
-  (landscape: top bar, thumbnails, drawer, Aa, Keyboard, Desktop; the drawer's Apps list, which on the Mac's Virtual
-  Desktop sends every app as a launch and closes at once, `AppDrawer.opensThere`; layout
+  (landscape: top bar with Aa, Keyboard, Desktop and Settings at its trailing end, the window thumbnails, the
+  Apps drawer and the Menus button cut in docs/steps/2026-12-13-desktop-only.md, "Stage 4"; `DrawerRow`, the
+  connect screen's row; `WindowSessionObserver`, which tells `DeviceIdleTimer` which window shows a session; layout
   selection by size incl. Duo outer display, and `DuoLayout.phoneArrangement`,
   the idiom: which arrangement `.outerPortrait` draws; `DuoLayout.isPortrait`,
   the laptop layouts, where the trackpad's pointer shows), `PortraitStreamScreen`
@@ -1163,7 +1164,9 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `offersLargerPicture(screen:)`) no strip, the room over the keyboard, Menus in
   row 1 (`buttonsBesideMenus`), the drawer above row 1, the pane at the
   picture's shape (`pane(video:)`) and its span (`trackpadSpan(video:)`); pure,
-  `Tests/checks/phone-portrait`), `PhoneKeyboardLift` (a phone upright's rows
+  `Tests/checks/phone-portrait`; since the desktop-only stage 4 the stream screen draws no strip, drawer,
+  dim or Menus button and Apps' slot in row 1 stays empty, and Larger Picture never applies, no window
+  streaming, though the layout keeps every rect for its check), `PhoneKeyboardLift` (a phone upright's rows
   over the person's software keyboard, from its real top, whatever its height:
   row 1, the thumbnails and the key row lifted together while the keyboard
   would come within 10 pt of the key row (`lift`, whole points, at most the
@@ -1304,10 +1307,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   zoomed picture near the pane's edges, `followTrackpadPointer`, and its step undone by the zoom, `padStep`; the
   portrait stream screen gives every trackpad on it the picture's zoom and follow, `TrackpadFollow` in
   TrackpadView.swift, through the environment, which `TrackpadSurface.moveCursor` reads at each move and follows
-  only with the switch on), `ThumbnailHold` (how long a window's thumbnail is
-  held before its lights show and its drag can start: 0.2 to 2 s in tenths, 0.5 s unless changed, the words
-  of the Settings panel's stepper; pure, `Tests/checks/thumbnail-hold`; WindowStrip and HoldDragOverlay
-  in StreamScreen.swift take it, issue #113), `PhoneKeyRow` (a phone's key row upright and its switch, Arrow
+  only with the switch on), `PhoneKeyRow` (a phone's key row upright and its switch, Arrow
   Keys, `Sill.arrowKeys`, off unless turned on, offered on an iPhone alone: Settings › This iPhone › Keys,
   issue #287, PR #315; off the six caps that name a key, as before; on the four arrows after shift in a row
   that scrolls, `Strip`: every cap 44 pt or wider, as many whole as fit so, six at most (five at 320 pt), 0.6
@@ -1413,21 +1413,10 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   home card for a row), `CodeScanner` (VisionKit),
   `PairingOverlay` (Pair This iPad…), `GoodbyePolicy` (the words and the
   reconnect after a session ends, a Mac's notice included; pure, checked with
-  swiftc). The Mac's menus (docs/menu-bar-plan.md §7): `MacMenuState` (one
-  connection's view: the top level, the menus asked for and the choices sent,
-  each opened menu's completion settled exactly once, the rows and sections;
-  pure, `Tests/checks/menu-state`), `MacMenuElements` (the one builder of
-  `UIMenuElement`s for the iPad's bar and the button: uncached deferred
-  elements, `UIAction` leaves with the Mac's shortcut as the subtitle, never a
-  `UIKeyCommand` or `UICommand`), `SillAppDelegate` (`SillApp`'s
-  `@UIApplicationDelegateAdaptor`; only `buildMenu(with:)`) with `MacMenuBar`
-  (where the Mac's menus go in the iPadOS 26 bar, once per build, every
-  anchor looked up first), `MacMenuHub` (whose session the bar shows: the
-  app's one window's while exactly one window scene is connected, none with
-  two or more; from each scene's `WindowSessionObserver`; asks for a rebuild)
-  and `MacMenuButton` (the bars' Menus button: the bar's look, and
-  `MacMenuTrigger`'s clear UIButton with the pull-down over it; `fits`, where
-  a bar holds it and still a whole thumbnail).
+  swiftc). `SillAppDelegate` (`SillApp`'s `@UIApplicationDelegateAdaptor`: an
+  external display's scene, ExternalPicture). The Mac's menus on the device
+  (MacMenuState, MacMenuElements, MacMenuBar, MacMenuHub, MacMenuButton) are
+  cut: docs/steps/2026-12-13-desktop-only.md, "Stage 4".
   `PointerPresence` (the rules of the one pointer sprite: the Mac's
   arrow while the Mac or another device moved it last, this device's own only
   for the portrait trackpad; a kind 26's freshness; the network queue's feed

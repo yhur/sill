@@ -342,23 +342,14 @@ another; the first guesses, `1000x710` / `710x1000` / `500x710` / `710x500`,
 have none), `-SillHinge
 closed|half|flat` (the hinge and a 40 pt fold across the middle of the longer
 side; without it the harness knows no hinge, even on the Duo's simulator),
-`-SillLive 1` (real client inside the frame), `-SillDrawer 1`,
+`-SillLive 1` (real client inside the frame),
 `-SillActive none|desktop|<windowID>` (mock), `-SillHUD 1` (diagnostics overlay),
 `-SillSettings 1` (Settings open: the whole-screen pane), `-SillMacMenu
 code|blender|long|stale|noaccess|none|slow|timeout|refuse` (the mock Mac's
-menus; `code` by default, VS Code's ten), `-SillMenusOpen 1` (the Menus
-pull-down opens after launch) or `-SillMenusOpen 'File/Open Recent'` (opens
-on that menu, each level fetched on the way), `-SillMenuPress 'File/Save'`
-(chooses that item once the menus are in; both live too, but only on the test
-app's menus through a test host: `-SillConnect` to a loopback address, no host
-version, menufixture's top level; anything else prints "refused"),
-`-SillMenusAt <s>` and `-SillMenusCloseAfter <s>` (when the pull-down opens,
-and closes after it), and on an iPad `-SillMenuBarLayout perMenu|replace|one`,
-`-SillMenuDump 1` (the main menu's root after each build, on the console),
-`-SillMenuBuildTwice 1` and `-SillMenuNoView 1` (the insertion's guards),
-`-SillSecondWindow 1` (a second window 2 s after launch: the bar then gets
-none of the Mac's menus; the console's "menus: …" and "menubar: …" lines say
-what happened), `-SillSettingsCase
+menus; `code` by default, VS Code's ten; the device's Menus button, the iPad's
+menu bar and their `-SillMenusOpen`, `-SillMenuPress`, `-SillMenuBarLayout`,
+`-SillMenuDump`, `-SillSecondWindow` and the rest are cut since the desktop-only
+stage 4), `-SillSettingsCase
 default|cli|software|custom|vdproblem|vdstream|legacy|pending|timeout|direct|
 directlink|nodirect|wired|noroute` (the mock Mac's settings; it answers a pick
 after 0.35 s; the readout's route is Wi-Fi except `directlink` Direct, `wired`
@@ -446,9 +437,7 @@ simulator, the row in Keys and no Touch Mode, nothing else acting as on one; `-S
 the pane at it), `-SillLocked cmd` and `-SillLatched shift` (the key row's modifiers
 as a hold and a tap leave them, any of ctrl, opt, cmd and shift, comma separated,
 so a photo shows the lock and the latch; only while a key row is on screen does
-anything carry them: none on the device's side or in full screen), `-Sill.thumbnailHold 0.3` (the thumbnails' hold at 0.3 s
-for one run, in the normal app too; the console's `thumbnails: hold 0.3 s` when a bar
-first reads it and at each change), `-Sill.followPointer 1` (its Follow the Pointer on for one
+anything carry them: none on the device's side or in full screen), `-Sill.followPointer 1` (its Follow the Pointer on for one
 run, in the normal app too: with the picture zoomed, the portrait trackpad's pointer moves it near
 the pane's edges and the pad's travel is divided by the zoom; StreamZoom.FollowPointer, PR #327;
 `-SillSettingsScroll follow` the panel at its switch), `-Sill.largerPicture 1` (its Larger Picture on for one run,
@@ -602,10 +591,9 @@ its bottom edge: photograph it on a larger simulator, or in the normal app.
 `-SillKeyboard 1` raises the software keyboard for real in a live session (the
 mock only lights the button), `-SillKeyboardToggle <s>[,<s>…]` toggles it at
 those seconds as the Keyboard button does, and in a live session (the normal
-app with `-SillConnect`, or `-SillLive 1`) `-SillDrawer 1`, `-SillSettings 1`
+app with `-SillConnect`, or `-SillLive 1`) `-SillSettings 1`
 and `-SillScaleOpen 1` open theirs 1.5 s after the stream starts
-(`-SillDrawerSearch <text>`: the open drawer searches with its field's keyboard
-up; the Aa ruler only while a window streams: over a synthetic host's Desktop
+(the Aa ruler only while a window streams: over a synthetic host's Desktop
 Aa is dimmed and the console says the ruler stays closed;
 `-SillScaleScript '<s> <scale|off>[; …]'` sets Aa's value at those seconds as
 the ruler's release does, whatever streams, so a synthetic host's `[1s]` lines
@@ -621,9 +609,8 @@ input view's input accessory view, labelled a stand-in), so UIKit's keyboard is 
 taller and says so, as a third-party keyboard's would be (a simulator installs none);
 with `-SillKeyboardToggle 1 -SillHardwareKeyboard 0` on the iPhone Duo's cover
 (`-SillLayout 466x678 -SillHinge closed`, `--pose=closed-upright` in a cases file) the
-harness photographs the rows over it. `-Sill.hideThumbnailsWhileTyping 1` turns Hide
-Thumbnails While Typing on for one run (the normal app too), `-SillSettingsScroll
-typing` scrolls the Settings panel to it.
+harness photographs the rows over it. (Hide Thumbnails While Typing's row and `-SillSettingsScroll
+typing` are cut since the desktop-only stage 4: no thumbnails.)
 `-SillAXDump <s>` lists the stream screen's accessibility elements in the
 tree's order (VoiceOver's), on a private simulator once `xcrun simctl spawn
 UDID defaults write com.apple.Accessibility ApplicationAccessibilityEnabled
