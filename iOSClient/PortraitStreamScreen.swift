@@ -586,7 +586,6 @@ struct PortraitStreamScreen: View {
             appsButton(width: width)
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
-                .tourTarget(.apps)
 
             if menus {
                 MacMenuButton(client: client, width: layout.menus.width, height: layout.menus.height,
@@ -711,15 +710,13 @@ struct PortraitStreamScreen: View {
         .background(hidden ? Color.black : Palette.panel)
         // A locked Mac: its cover over the picture (LockedMac), under the link's line.
         .overlay { LockedMacShade(client: client) }
-        // A recording's count and light (#284), over the cover too: it records what the Mac sends.
-        .overlay { RecordingLight(client: client, linkLineShown: linkLine != nil) }
         .overlay(alignment: .top) { LinkLineView(text: linkLine, lines: linkLineLines) }
         // Full screen: the picture as one element for VoiceOver, Switch Control and Voice Control.
         .overlay { HiddenPictureElement(hidden: hidden, mac: client.macName.isEmpty ? "The Mac" : client.macName, show: showChrome) }
         .clipShape(streamShape)
         .overlay(streamShape.strokeBorder(Color.white.opacity(hidden ? 0 : 0.09), lineWidth: 1))
         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { if measured { onPanelSize($0) } })
-        .tourTarget(.stream)
+        .streamPanelFrame()
     }
 
     private var windowStrip: some View {
@@ -727,7 +724,6 @@ struct PortraitStreamScreen: View {
                     radius: metrics.thumbRadius, spacing: metrics.thumbSpacing,
                     pad: metrics.thumbPad, fade: metrics.thumbFade, badge: metrics.badge,
                     menuFor: $windowMenu)
-            .tourTarget(.strip, inset: WindowStrip.tourBand(pad: metrics.thumbPad))
     }
 
     /// A key row key keeps what the sprite shows (StreamClient.sendFromKeyRow).
@@ -736,7 +732,6 @@ struct PortraitStreamScreen: View {
                send: { client.sendFromKeyRow($0) },
                toggleKeyboard: { overlay.toggleKeyboard() },
                showSpotlight: client.active == .desktop, hidden: hidden)
-            .tourTarget(.keys)
     }
 
     @ViewBuilder
@@ -762,7 +757,6 @@ struct PortraitStreamScreen: View {
                  verticalSpan: verticalSpan,
                  sendGesture: { client.sendGesture($0, fingers: $1) },
                  fingersSilent: { client.fingersSilent(strokeBeganAt: $0) })
-            .tourTarget(.trackpad)
     }
 
     private var drawer: some View { AppDrawer(client: client, drawerOpen: $drawerOpen) }
@@ -794,7 +788,6 @@ struct PortraitStreamScreen: View {
                          action: { client.tapDesktop() })
             .desktopStops(desktop, inset: metrics.phone ? 1.5 : metrics.buttonHeight >= 58 ? 3.5 : 2.5,
                           dot: metrics.phone ? 3 : 4)
-            .tourTarget(.desktop)
     }
 
     /// Leave's old slot: Disconnect is the Settings panel's pinned last row now.
@@ -802,7 +795,6 @@ struct PortraitStreamScreen: View {
         barButton(open: settingsOpen, symbol: "gearshape", label: "Settings", width: width,
                   accessibilityLabel: settingsOpen ? "Close settings" : "Settings for \(client.macName.isEmpty ? "the Mac" : client.macName)",
                   action: { setSettings(!settingsOpen, true) })
-            .tourTarget(.settings)
     }
 
     /// A bar button at the board's size, or at `width` (the phone's share of its row). On the phone
@@ -1340,7 +1332,7 @@ private struct KeyRow: View {
     #endif
 }
 
-/// Where the Keyboard toggle is, in the stream screen's space (TourSpace), for the clipboard's chip to keep
+/// Where the Keyboard toggle is, in the stream screen's space (ScreenSpace), for the clipboard's chip to keep
 /// clear of it (DuoPosture.clipboardChipMaxWidth); nil while it is not shown.
 struct KeyboardToggleFrameKey: PreferenceKey {
     static let defaultValue: CGRect? = nil
@@ -1349,7 +1341,7 @@ struct KeyboardToggleFrameKey: PreferenceKey {
 
 private struct KeyboardToggleFrame: View {
     var body: some View {
-        GeometryReader { g in Color.clear.preference(key: KeyboardToggleFrameKey.self, value: g.frame(in: .named(TourSpace.name))) }
+        GeometryReader { g in Color.clear.preference(key: KeyboardToggleFrameKey.self, value: g.frame(in: .named(ScreenSpace.name))) }
     }
 }
 

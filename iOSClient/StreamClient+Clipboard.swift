@@ -219,15 +219,6 @@ extension StreamClient {
 
     /// A kind 32 from the Mac, decoded (`clipboardDecoding`; nil: it did not decode).
     func receiveClipboard(_ clip: Clipboard?) {
-        // While the picture shows only in Picture in Picture (#291), the person is in another app: the Mac's copy
-        // would replace what they copy there. Dropped, as before Picture in Picture, when Sill was suspended
-        // in the background and none came (PictureInPicturePolicy.onlyInPictureInPicture).
-        if shownOnlyInPictureInPicture {
-            #if DEBUG
-            print("clipboard: a copy from the Mac not written: the picture shows only in Picture in Picture")
-            #endif
-            return
-        }
         let board = UIPasteboard.general
         let options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true, .expirationDate: Date().addingTimeInterval(ClipboardPolicy.deviceExpiry)]
         let wrote: String
@@ -268,11 +259,6 @@ extension StreamClient {
 
     /// Offers the chip when ClipboardPolicy says; reads only the change count and whether there is text.
     func lookAtClipboard(why: String) {
-        #if DEBUG
-        // The harness's mock Mac: the chip only by `-SillClipboardChip 1`, whatever the simulator's
-        // clipboard holds, so its photos never depend on it.
-        if mockDiscovery { return }
-        #endif
         let board = UIPasteboard.general
         let count = board.changeCount
         // Not while a Paste waits for its receipt: the chip comes back if it never comes.
@@ -319,9 +305,6 @@ extension StreamClient {
         clipboardChipExpiry?.cancel()
         clipboardChipExpiry = nil
         guard clipboardChip else { return }
-        #if DEBUG
-        if mockDiscovery { return }      // the harness's chip stays
-        #endif
         let counts = ClipboardPolicy.chipCounts(onScreen: clipboardChipOnScreen, active: clipboardAppActive,
                                                 voiceOver: HostSettingsPanel.voiceOverRunning)
         let left = ClipboardPolicy.chipLifetime - clipboardChipShownFor
@@ -433,16 +416,15 @@ extension StreamClient {
     }
 
     /// Whether ⌘V goes now (ClipboardPolicy.pastesOnReceipt: the switch, a receipt in time, something
-    /// streaming, the Mac still sharing its clipboard, and never while the tour shows, which keeps
-    /// every input from the Mac).
+    /// streaming, the Mac still sharing its clipboard).
     private func pastesNow(late: Bool) -> Bool {
         let pastes = ClipboardPolicy.pastesOnReceipt(rightAway: Self.pasteRightAwayOn, late: late, streaming: active != .none,
-                                                     hostClipboard: hostClipboard, tourShows: inputPaused)
+                                                     hostClipboard: hostClipboard, tourShows: false)
         #if DEBUG
         if !pastes {
             print("clipboard: no ⌘V: " + (!Self.pasteRightAwayOn ? "Paste on the Mac Right Away is off"
                 : late ? "the receipt came after its time ran out" : active == .none ? "nothing streams"
-                : !ClipboardPolicy.hostTakes(hostClipboard) ? "the Mac no longer shares its clipboard" : "the tour shows"))
+                : "the Mac no longer shares its clipboard"))
         }
         #endif
         return pastes

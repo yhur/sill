@@ -27,8 +27,7 @@ import StreamProtocol
 /// revised it on 2026-10-27), with Mute right under it (this device's own of the Mac's sound, off by
 /// default, `StreamClient.soundMuted`, while the Mac has sound, on or off; Noah, 2026-10-27). Errors show
 /// inline, never in alerts. After the Mac's settings come the device's own groups: This iPad (or
-/// iPhone), whose switches are preferences here and send nothing to the Mac (Picture in Picture,
-/// `StreamClient.pictureInPictureKey`, where iOS has it, #291; Larger Picture,
+/// iPhone), whose switches are preferences here and send nothing to the Mac (Larger Picture,
 /// `StreamClient.largerPictureKey`,
 /// on an iPhone without a hinge whose picture it makes larger, `largerPictureOffered`; Hide Thumbnails While
 /// Typing, `PhoneKeyboardLift.switchKey`, on every iPhone; Share Clipboard,
@@ -52,10 +51,6 @@ struct HostSettingsPanel: View {
     /// Pair This iPad…: the stream screen puts the panel away and covers the stream with the
     /// pairing overlay.
     var pairThisDevice: () -> Void = {}
-    /// Take the Tour: the stream screen puts the panel away and shows the tour of its layout.
-    var takeTour: () -> Void = {}
-    /// What's New: the same, with What's New's one card (TourPolicy.whatsNewRun).
-    var whatsNew: () -> Void = {}
     /// Full Screen in This iPad (docs/full-screen-plan.md): the stream screen puts the panel away and hides
     /// its controls; nil where the panel shows no such row.
     var fullScreen: FullScreenRow? = nil
@@ -98,9 +93,6 @@ struct HostSettingsPanel: View {
     /// This device's Rotate on ‹Mac› (PinchRouting): off unless turned on, read as each stroke begins and as a
     /// trackpad's turn begins, never sent.
     @AppStorage(PinchRouting.rotateKey) private var rotateOnMac = PinchRouting.rotateDefault
-    /// This device's switch for Picture in Picture (#291, docs/picture-in-picture-plan.md): off unless turned
-    /// on (`PictureInPicturePolicy.defaultOn`), read by PictureInPictureHub, never sent.
-    @AppStorage(StreamClient.pictureInPictureKey) private var pictureInPicture = PictureInPicturePolicy.defaultOn
     /// This device's switch for Larger Picture (docs/larger-picture-plan.md): off unless turned on,
     /// read by the stream screen, never sent.
     @AppStorage(StreamClient.largerPictureKey) private var largerPicture = false
@@ -109,9 +101,6 @@ struct HostSettingsPanel: View {
     @AppStorage(PhoneKeyRow.arrowKeysKey) private var arrowKeys = PhoneKeyRow.arrowKeysDefault
     /// Shake to Show Controls (full screen, docs/full-screen-plan.md): on unless turned off, never sent.
     @AppStorage(FullScreenPolicy.shakeKey) private var shakeShowsControls = true
-    /// Record Sound (#284, #303's key): the Mac's sound in the next recording, while it sends it; on unless turned
-    /// off, never sent.
-    @AppStorage(StreamClient.recordSoundKey) private var recordSound = true
     /// Whether the switch is offered here, the stream screen's say (`largerPictureOffered`): only on an
     /// iPhone without a hinge whose picture it makes larger.
     @Environment(\.largerPictureOffered) private var offersLargerPicture
@@ -225,13 +214,11 @@ struct HostSettingsPanel: View {
         case "clipboard"?: return clipboardRowsID
         case "pinch"?: return pinchRowID
         case "clipboardgroup"?: return clipboardGroupID
-        case "pip"?: return gesturesGroupID
         case "holddrag"?: return holdThenDragRowID
         case "fullscreen"?: return fullScreenRowID
         case "vdesk"?: return virtualDesktopID
         case "keys"?: return keysGroupID
         case "appicon"?: return appIconID
-        case "recording"?: return recordingRowsID
         case "pencil"?: return pencilRowID
         case "files"?: return filesRowsID
         default: return nil
@@ -257,7 +244,6 @@ struct HostSettingsPanel: View {
     private static let clipboardGroupID = "clipboardGroup"
     private static let fullScreenRowID = "fullScreen"
     private static let virtualDesktopID = "virtualDesktop"
-    private static let recordingRowsID = "recording"
     private static let hideThumbnailsRowID = "hideThumbnails"
     private static let appIconID = "appIcon"
     private static let filesRowsID = "files"
@@ -311,7 +297,7 @@ struct HostSettingsPanel: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
         // Esc on a hardware keyboard closes it, with priority over the text and focus systems, as the
-        // tour's and the pairing overlay's do: SwiftUI's `.cancelAction` shortcut on Done (kept for
+        // pairing overlay's does: SwiftUI's `.cancelAction` shortcut on Done (kept for
         // ⌘.) does not ask for priority (docs/hardware-keyboard-plan.md §1).
         .background(EscapeKey(action: close))
         // The Files rows' pickers, here once: the rows sit in `middle`, which ViewThatFits lays out twice.
@@ -483,10 +469,6 @@ struct HostSettingsPanel: View {
     private func header(words: CGFloat?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             headerRow(words: words)
-            // While this window counts or records (#284): Cancel or Stop, pinned under the header in every pose,
-            // never a scroll away (set-070-b: the recording branch's top row, in the whole-screen pane's header).
-            recordingTopRow
-                .padding(.horizontal, SettingsPane.Layout.headerInset)
         }
     }
 
@@ -798,9 +780,8 @@ struct HostSettingsPanel: View {
     /// iPad's or after it.
     @ViewBuilder private var devicePart: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Both are this device's own: its gestures, its Pencil (an iPad's) and its keys, then the tour.
+            // This device's own: its gestures, its Pencil (an iPad's) and its keys.
             thisDevice
-            tour
             appIcon
             versionLine
         }
@@ -824,7 +805,7 @@ struct HostSettingsPanel: View {
         }
     }
 
-    /// The last line, after Take the Tour's footnote (Noah, 2026-11-11: "at the bottom of settings";
+    /// The last line (Noah, 2026-11-11: "at the bottom of settings";
     /// docs/version-label-plan.md): this app's version and build, "Sill 0.6.2 (1400)" (VersionLine),
     /// in the footnotes' size, colour and inset, the gap between groups above it (the footnote's own)
     /// and below it. In the part that scrolls, so the header and Disconnect stay as they are.
@@ -836,32 +817,6 @@ struct HostSettingsPanel: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
         }
-    }
-
-    /// The last group: this device's, not the Mac's, so after everything about the Mac, and there
-    /// whatever the Mac is (while settings load, and for a Mac without them). It sends nothing. It
-    /// comes after This iPad's gestures and Pencil, under their footnote, so it needs no space of its own above
-    /// it even while the Mac's settings load. Take the Tour, then What's New (tour version 3), one
-    /// footnote for both.
-    @ViewBuilder private var tour: some View {
-        Rows {
-            tourButton(TourPolicy.takeTourTitle, hint: TourPolicy.takeTourHint(device: device), action: takeTour)
-            RowDivider()
-            tourButton(TourPolicy.whatsNewTitle, hint: TourPolicy.whatsNewHint, action: whatsNew)
-        }
-        Footnote(text: TourPolicy.takeTourFootnote(device: device))
-    }
-
-    private func tourButton(_ title: String, hint: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .foregroundStyle(Palette.accent)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(hint)
-        .rowFrame()
     }
 
     /// Full Screen (docs/full-screen-plan.md) and Shake to Show Controls, each with its words under it: the one
@@ -1038,110 +993,7 @@ struct HostSettingsPanel: View {
 
     // MARK: This device
 
-    // MARK: Recording the stream (#284, docs/recording-plan.md)
-
-    /// This iPad's (This iPhone's) first rows: Start Recording (Settings closes for the count over the picture;
-    /// Cancel Recording during the count, Stop Recording while it records, both also pinned at the top), Record
-    /// Sound (shown while the Mac has sound, dimmed and off while Send Audio is off), and the footnote: what is
-    /// recorded, where it goes, what the Mac says. For every Mac, an older one too (it records; the footnote says
-    /// its menu won't show it); dimmed, with its hint, while nothing streams. When the whole-screen Settings pane
-    /// (#393) landed, these went into its device part and the Stop row into its header (set-070-b).
-    @ViewBuilder private var recordingRows: some View {
-        let row = client.recordingRow
-        let soundRow = RecordingPolicy.soundRow(macHasSound: client.macHasSound, sendAudio: client.settings.displayed?.sendAudio)
-        let dimmed: Bool = { if case .startDimmed = row { return true } else { return false } }()
-        Rows {
-            Button {
-                switch row {
-                case .start:
-                    client.startRecording()
-                    if case .counting = client.recording.phase { close() }
-                case .cancel:
-                    client.stopRecording(.cancel)
-                case .stop:
-                    client.stopRecording(.stop)
-                case .startDimmed:
-                    break
-                }
-            } label: {
-                Text(Self.recordingTitle(row))
-                    .foregroundStyle(dimmed ? Palette.muted : (row == .start ? Palette.accent : Color.red))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-            .disabled(dimmed)
-            .accessibilityHint(dimmed ? RecordingPolicy.Copy.dimmedHint : "")
-            .rowFrame()
-            if soundRow != .hidden {
-                RowDivider()
-                // Dimmed shows off, not its stored value: no sound can be recorded while Send Audio is off.
-                Toggle(isOn: soundRow == .dimmed ? .constant(false) : $recordSound) {
-                    Text(RecordingPolicy.Copy.recordSound).foregroundStyle(Palette.text)
-                }
-                .disabled(soundRow == .dimmed)
-                .rowFrame()
-                .onChange(of: recordSound) { _, _ in client.noteAction() }
-            }
-        }
-        .id(Self.recordingRowsID)
-        Footnote(text: (dimmed ? RecordingPolicy.Copy.dimmedHint + " " : "")
-                 + RecordingPolicy.Copy.footnote(mac: client.macName.isEmpty ? nil : client.macName, device: device,
-                                                 macShowsIt: RecordingPolicy.Copy.macShowsIt(recordings: client.hostRecordings),
-                                                 soundRow: soundRow))
-    }
-
-    static func recordingTitle(_ row: RecordingPolicy.Row) -> String {
-        switch row {
-        case .start, .startDimmed: return RecordingPolicy.Copy.start
-        case .cancel: return RecordingPolicy.Copy.cancel
-        case .stop: return RecordingPolicy.Copy.stop
-        }
-    }
-
-    /// Pinned under the header while this window counts or records: Cancel Recording, or Stop Recording with the
-    /// light's words under it ("Recording · 1:42 · 230 MB"); after a recording ends, its note in its place while
-    /// the note lasts (Stop tapped here: its "Saved…" right where it was tapped; a Start refused for space: why).
-    @ViewBuilder private var recordingTopRow: some View {
-        let r = client.recording
-        switch r.phase {
-        case .counting, .starting, .recording:
-            let counting: Bool = { if case .counting = r.phase { return true } else { return false } }()
-            let seconds: Double? = r.phase == .recording ? r.seconds ?? 0 : nil
-            Button {
-                client.stopRecording(counting ? .cancel : .stop)
-            } label: {
-                HStack(spacing: 10) {
-                    Circle().fill(Color.red).frame(width: 10, height: 10).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(counting ? RecordingPolicy.Copy.cancel : RecordingPolicy.Copy.stop)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.red)
-                        if !counting {
-                            Text(RecordingPolicy.Copy.topRow(seconds: seconds, bytes: r.bytes, minutesLeft: r.minutesLeft))
-                                .font(.footnote.monospacedDigit())
-                                .foregroundStyle(r.minutesLeft == nil ? Palette.muted : Color.orange)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.control))
-            .accessibilityLabel(counting ? RecordingPolicy.Copy.cancel
-                                         : RecordingPolicy.Copy.topRowSpoken(seconds: seconds, bytes: r.bytes, minutesLeft: r.minutesLeft))
-            .padding(.bottom, 10)
-        case .idle, .finishing:
-            if let note = client.recordingNote {
-                Footnote(text: note.text, warning: note.warning, top: 0)
-            }
-        }
-    }
-
-    /// This device's own group, after the Mac's: recording the stream first (#284, `recordingRows`), then Picture
-    /// in Picture where iOS has it (#291); Full Screen and Shake to
+    /// This device's own group, after the Mac's: Full Screen and Shake to
     /// Show Controls while the Mac's settings do not show; on an iPhone Larger Picture and Hide Thumbnails While
     /// Typing (PhoneKeyboardLift); Share Clipboard while the Mac shares its clipboard, with Paste on ‹Mac› Right Away
     /// (whether a Paste also presses ⌘V there) and Paste on ‹Mac› (the system's Paste control) under it while on;
@@ -1149,8 +1001,7 @@ struct HostSettingsPanel: View {
     /// trackpad), Hold, Then Drag (TouchHold, #292: Direct Touch's, dimmed in Trackpad mode), Reverse Scrolling,
     /// Follow the Pointer (StreamZoom.FollowPointer, #327: the on-screen trackpad's pointer and the zoomed
     /// picture), how long a thumbnail is held for its window's lights, and the switch for three-finger gestures
-    /// with what each does when the Mac takes them; then Keys (`keys`: the key row's switches); Take the Tour
-    /// follows it. After the Mac's rows because it is the least changed, and the compact halves' 259 pt show the
+    /// with what each does when the Mac takes them; then Keys (`keys`: the key row's switches). After the Mac's rows because it is the least changed, and the compact halves' 259 pt show the
     /// Mac's rows first. For every Mac: each changes only what this device sends (a drag being the left button's
     /// down, moves and up), which every Sill for Mac takes. The switches reach nothing on the Mac but the
     /// clipboard's, which subscribes or stops; a gesture row, activated by VoiceOver, Voice Control or Switch
@@ -1165,26 +1016,6 @@ struct HostSettingsPanel: View {
             .padding(.bottom, 6)
             .accessibilityAddTraits(.isHeader)
             .id(Self.gesturesGroupID)
-        // Recording the stream (#284): this device's action, its first rows.
-        recordingRows
-        // Picture in Picture (#291, docs/picture-in-picture-plan.md): where iOS has it. The group's first row:
-        // the newest, and the one the issue names. The hub looks again when it changes.
-        if PictureInPicture.supported {
-            Rows {
-                Toggle(isOn: $pictureInPicture) {
-                    Text(PictureInPicturePolicy.Copy.title).foregroundStyle(Palette.text)
-                }
-                .rowFrame()
-                .onChange(of: pictureInPicture) { _, on in
-                    client.noteAction()
-                    PictureInPictureHub.shared.update()
-                    #if DEBUG
-                    print("pip: the switch \(on ? "on" : "off")")
-                    #endif
-                }
-            }
-            Footnote(text: PictureInPicturePolicy.Copy.footnote(mac: mac))
-        }
         // Full Screen and Shake to Show Controls here only while the Mac's settings do not show (loading, or a
         // Mac without them): FullScreenPolicy.rowsPlace.
         if fullScreenPlace == .thisDevice { fullScreenRows }

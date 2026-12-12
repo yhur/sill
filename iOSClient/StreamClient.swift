@@ -137,7 +137,6 @@ final class StreamClient: ObservableObject {
         didSet {
             guard connected != oldValue else { return }
             DeviceIdleTimer.shared.update()          // auto-lock (PR #230)
-            PictureInPictureHub.shared.update()      // Picture in Picture's offer (#291)
         }
     }
     /// The nearby (peer-to-peer) browser runs: the status line says so, or under the hint the line
@@ -269,8 +268,7 @@ final class StreamClient: ObservableObject {
             }
             if active != oldValue {
                 DeviceIdleTimer.shared.update()          // auto-lock (PR #230)
-                PictureInPictureHub.shared.update()      // Picture in Picture's offer (#291)
-            }
+                }
         }
     }
     @Published var thumbnails: [UInt32: UIImage] = [:] // by window ID
@@ -301,16 +299,6 @@ final class StreamClient: ObservableObject {
     /// that must not shrink the timeout back to 4 s. Nil until measured; cleared on tear-down. Read by
     /// the clipboard's Paste too (ClipboardPolicy.receiptWait).
     private(set) var lastRttMaxMs: Int?
-    #if DEBUG
-    /// Harness `pending` case: the mock never answers and never times out.
-    var mockFrozen = false
-    /// The harness's settings cases at home over TLS (`paired`, `pairedoff`, `openpair`): the
-    /// mock's session counts as one (`sessionAtHomeOverTLS`), having none of its own.
-    var mockHomeTLS: Bool?
-    /// The harness's remote cases: one second's numbers, as the network queue would publish them,
-    /// and whether five of them made a slow link.
-    func showMockLinkStats(_ stats: LinkStats, slow: Bool = false) { linkStats = stats; slowLink = slow }
-    #endif
 
     // The Mac's menus (kinds 24, 25 and 27; see the Mac's menus section below, MacMenuState.swift
     // and MacMenuElements.swift). Main thread.
@@ -328,18 +316,13 @@ final class StreamClient: ObservableObject {
     #if DEBUG
     /// What each waiting completion opened, for the console ("menus: File (2) in 41 ms, 24 items").
     private var menuAsked: [Int: (title: String, id: String, at: Double)] = [:]
-    /// The harness's Mac menus (`-SillMacMenu`): what the mock Mac answers its fetches and choices with.
-    var mockMenus: MockCatalog.MacMenus?
     /// `-SillMenuPress` has run on this client.
     private var menuPressArgumentDone = false
     #endif
 
     /// Pixel size of the frames the host is sending, from the HEVC parameter sets. Input positions
     /// are fractions of this, so the overlay needs it to letterbox touches the way the layer does.
-    /// Known: the picture has come, for Picture in Picture's offer (#291).
-    @Published var videoSize: CGSize = .zero {
-        didSet { if (videoSize == .zero) != (oldValue == .zero) { PictureInPictureHub.shared.update() } }
-    }
+    @Published var videoSize: CGSize = .zero
     // The pointer sprite (docs/pointer-visibility-plan.md §7.3; the rules are PointerPresence.swift's).
     // One sprite in the display view shows the Mac's pointer while the Mac, or another device, moved it
     // last (kind 26 says where), and this device's own only for the portrait trackpad (and the Pencil,
@@ -396,57 +379,15 @@ final class StreamClient: ObservableObject {
     func noteAction() {
         lastActionAt = ProcessInfo.processInfo.systemUptime
         DeviceIdleTimer.shared.used()
-        PictureInPictureHub.shared.used(self)     // with several windows, the one used last offers it (#291)
     }
-    /// The tour is on screen (StreamScreen): nothing this device does reaches the Mac as input
-    /// meanwhile. The one input it makes on its own, the pointer's move to the middle of a new frame
-    /// size (`pointerFrameChanged`), waits for the pause to end, and goes then only if this device
-    /// still has the pointer and its own still shows (the Mac, or another device, may have taken it
-    /// since); the DEBUG tripwire in `sendInput` names anything else. Cleared with the session.
-    /// Main thread.
-    var inputPaused = false {
-        didSet { if oldValue, !inputPaused { releaseOwedPointerMove() } }
-    }
-    /// A pointer move `pointerFrameChanged` held back while input was paused, or while Picture in Picture
-    /// showed the picture outside Sill's window (`deviceInputHeld`).
-    private var pointerMoveOwed = false
-
-    /// The pointer move `pointerFrameChanged` held back, once nothing holds the device's own input any more
-    /// (the tour gone, Sill's window in front again): only if this device still has the pointer and its own
-    /// still shows (the Mac, or another device, may have taken it since), and only with its window in front,
-    /// never as Picture in Picture stops while Sill is away (#291). Main thread.
-    private func releaseOwedPointerMove() {
-        guard pointerMoveOwed, !deviceInputHeld, sceneInFront else { return }
-        pointerMoveOwed = false
-        presence.follow(pointerFeed.current)
-        guard presence.recentresOnNewFrame(now: ProcessInfo.processInfo.systemUptime), let p = presence.own else { return }
-        sendInput(.pointer(.move, x: Double(p.x), y: Double(p.y)), byPerson: false)
-    }
-    /// What the automatic tour decided (TourPolicy.nextSession): this session's, kept here rather
-    /// than with the stream screen, which goes with its session, so the automatic reconnect's
-    /// session can go on with it. StreamScreen reads and writes it. Main thread.
-    var tourSession = TourSession()
-
     /// A session is connected (markConnected, remoteSessionReady), `reconnected` when the automatic
-    /// reconnect made it: the tour's decision and the device's auto-lock hold both carry the session
-    /// before it then, and start afresh for a session the person started. Main thread.
+    /// reconnect made it: the device's auto-lock hold carries the session before it then, and starts
+    /// afresh for a session the person started. Main thread.
     func sessionConnected(reconnected: Bool) {
-        startTourSession(reconnected: reconnected)
         personSessionAt = DeviceIdlePolicy.sessionStart(previous: personSessionAt, reconnected: reconnected,
                                                         now: ProcessInfo.processInfo.systemUptime)
     }
 
-    /// A session is connected: the automatic reconnect's goes on with the last one's tour decision
-    /// (TourPolicy.nextSession), any other decides afresh. Main thread.
-    func startTourSession(reconnected: Bool) {
-        tourSession = TourPolicy.nextSession(after: tourSession, reconnected: reconnected)
-        #if DEBUG
-        if tourSession.decided {
-            let layouts = [TourLayout.landscape, .portrait, .phone].filter { tourSession.offered.contains($0) }.map(\.rawValue)
-            print("tour: the automatic reconnect's session keeps the last one's decision (decided in: \(layouts.joined(separator: ", ")))")
-        }
-        #endif
-    }
     /// The last Viewport this session sent, so the local-cursor flag can be re-sent without
     /// re-measuring; nil once the session ends (`forgetViewport`). Main thread.
     var lastViewport: Viewport?
@@ -520,14 +461,6 @@ final class StreamClient: ObservableObject {
             self.max = Int(sorted[sorted.count - 1].rounded())
         }
     }
-
-    /// Picture in Picture for this window's session (#291, docs/picture-in-picture-plan.md): AVKit's
-    /// controller on the display view's layer, made only once the picture is offered (the switch on), and
-    /// what it does to the session. Main thread.
-    private(set) lazy var pictureInPicture = PictureInPicture(client: self)
-    /// Its state as the client last heard it (`pictureInPictureChanged`): what counts as watched, heard and
-    /// running reads it. Main thread.
-    private(set) var pictureInPictureState = PictureInPicturePolicy.State.off
 
     /// When the device asks the Mac for a keyframe after its picture was interrupted (issue #101).
     /// Main thread.
@@ -640,15 +573,12 @@ final class StreamClient: ObservableObject {
     }
     private var networkLife = BrowserLife()
     private var nearbyLife = BrowserLife()
-    /// `startBrowsing` has run: this client looks for Macs (the harness's mock clients never do).
+    /// `startBrowsing` has run: this client looks for Macs.
     private var browsing = false
     /// The app is in the background (UIApplication's notifications). Main thread.
     private var appInBackground = UIApplication.shared.applicationState == .background
-    /// Sill runs as in the foreground (PictureInPicturePolicy.running): the app is not in the background, or
-    /// this window's picture is in Picture in Picture, which keeps it running (#291). The automatic reconnect
-    /// dials a listed row, and a failed browser is made again, only then (issue #69); and a return from a
-    /// stay in the background that Picture in Picture covered throughout is no return from the background:
-    /// iOS never suspended the app, so no browser is made again (`cameForward`). Main thread.
+    /// Sill runs in the foreground: the app is not in the background. The automatic reconnect dials a listed
+    /// row, and a failed browser is made again, only then (issue #69). Main thread.
     private(set) var appInForeground = UIApplication.shared.applicationState != .background
     #if DEBUG
     /// `-SillBrowserFail N`: each of the first N network browsers is reported failed with
@@ -824,11 +754,6 @@ final class StreamClient: ObservableObject {
     /// since a Mac the network listed moments ago is taken to be blinking, not gone
     /// (DiscoveryPolicy.remoteDialDue).
     var savedSightings = DiscoveryPolicy.NetworkSightings()
-    #if DEBUG
-    /// Harness connect cases: the discovery state is seeded, no browser ever runs, and Search Nearby
-    /// or a row's tap only change what is shown.
-    var mockDiscovery = false
-    #endif
 
     // Sessions and reconnecting (main thread; StreamClient+Remote.swift).
     /// Why a remote dial was made: its failure copy and its retries depend on it.
@@ -903,10 +828,6 @@ final class StreamClient: ObservableObject {
         var openKey: Data?
     }
     var reconnect: Reconnect?
-    /// The reconnect of a session that ended because Picture in Picture ended with Sill in the background
-    /// (`endSessionInBackground`, #379), held until Sill is back (`cameForward`): it becomes `reconnect`
-    /// then, its loss counted from then. Main thread.
-    var reconnectAtReturn: Reconnect?
     /// The key the last session at home under each Bonjour name saw on an open door (`p=0`), in
     /// memory: DiscoveryPolicy.reconnectKey's `earlier`. A tap clears the reconnect and dials any
     /// key, so a tap whose dial ended before its handshake (one the reconnect's own words invite
@@ -957,10 +878,6 @@ final class StreamClient: ObservableObject {
     /// keys only to a Mac that says 1 or more (KeyTyping), and ⌥ with one of those two keys only to one
     /// that says 2 or more; to one before they go through iPadOS's text system. Cleared with the session.
     var hostKeyRepeat: Int?
-    /// Whether this session's Mac shows that a device records the stream (`WindowList.recordings`, #284): 1 from a
-    /// Mac whose menu and log say it, nil from one before it. Settings' recording footnote says which. Cleared
-    /// with the session.
-    @Published var hostRecordings: Int?
     /// How many stops this session's Mac's Desktop has and which it shows, or comes back to, from 1 (the
     /// main display), with their names (`WindowList.desktopDisplays`, `desktopDisplay`,
     /// `desktopDisplayNames`; DesktopDisplays): the Desktop button's "Desktop 2", its dots, VoiceOver's
@@ -1030,10 +947,8 @@ final class StreamClient: ObservableObject {
     /// What covers the stream (`LockedMac.Shade`): the Mac locked, then "Unlocking…" until the first
     /// keyframe after the unlock (`unlockingTimeout` at most). The picture under it was cleared at the
     /// lock (`HEVCDisplayView.blank`), so the last frame from before the lock never shows. Cleared with
-    /// the session. While one shows the picture is not offered to Picture in Picture (#291).
-    @Published var lockShade: LockedMac.Shade? {
-        didSet { if (lockShade == nil) != (oldValue == nil) { PictureInPictureHub.shared.update() } }
-    }
+    /// the session.
+    @Published var lockShade: LockedMac.Shade?
     /// "Unlocking…"'s timeout.
     private var lockShadeExpiry: DispatchWorkItem?
     /// The chip "Paste on ‹Mac›" is offered (ClipboardPolicy.offersChip) until it is used, dismissed or
@@ -1041,23 +956,6 @@ final class StreamClient: ObservableObject {
     @Published var clipboardChip = false
     /// "Sent to ‹Mac›’s clipboard…" or "Too long to send…", for a moment after a Paste.
     @Published var clipboardNote: ClipboardNote?
-    /// The stream's recording on this device (#284, docs/recording-plan.md; StreamClient+Recording): its phase and
-    /// the light's numbers, and the note after it (its own, never the clipboard's). Main thread.
-    @Published var recording = RecordingStatus()
-    @Published var recordingNote: RecordingNote?
-    /// The recording's recorder, from "1" until its stop; its endings' observers; what its count and its
-    /// "Starting…" scheduled (cancelled by a newer generation). Main thread.
-    var recorder: StreamRecorder?
-    var recordingObservers: [NSObjectProtocol] = []
-    var recordingGeneration = 0
-    var recordingStart = RecordingStart()
-    var recordingNoteExpiry: DispatchWorkItem?
-    /// When the last recording ended (systemUptime): the device's auto-lock counts from it (DeviceIdlePolicy).
-    var recordingEndedAt: TimeInterval?
-    /// When anybody on this connection last asked the Mac for a keyframe (kind 44: the picture's recovery,
-    /// Disconnect's fresh picture, the recording), systemUptime: the recording keeps the Mac's second from it
-    /// (RecordingPolicy.keyframeAsk). Main thread.
-    var lastKeyframeAskAt: TimeInterval?
     /// This connection sent its subscription and no stop since (ClipboardPolicy.deviceSubscription), and
     /// what the last one said of images (Include Images, `{"accepts":2}` or `{}`).
     var clipboardSubscribed = false
@@ -1109,16 +1007,6 @@ final class StreamClient: ObservableObject {
     private let link = SessionLink()
     let queue = DispatchQueue(label: "sill.net", qos: .userInteractive)
     private var lastParameterSets: ParameterSets?
-    /// The last parameter sets as they came (kind 0's payload): the recording compares them. On `queue`.
-    private var lastParameterSetsData: Data?
-    /// Frames since the session's last keyframe, new parameter sets counting as one: a recording starts from
-    /// that keyframe only when it is still the picture (RecordingPolicy.start). On `queue`.
-    private var framesSinceKeyframe = 0
-    /// The session's latest sound format (kind 43 type 1): a recorder's first. On `queue`.
-    var lastAudioFormat: AudioFormat?
-    /// The recorder that taps the stream from "1" until its stop (StreamClient+Recording), every frame before
-    /// the display sees it. Set and cleared on `queue`.
-    var recordingTap: StreamRecorder?
     /// The session's last keyframe with the parameter sets it came with (the Mac sends them before
     /// every keyframe): a saved Mac's tile picture, decoded when the session ends (KeyframePicture),
     /// since no snapshot of the screen can take the display layer's video on a device. One frame,
@@ -1254,9 +1142,6 @@ final class StreamClient: ObservableObject {
                 let view = self.displayView
                 self.queue.async { view.checkLayer("as its window became active") }
                 self.considerKeyframeAsk()
-                // The person is at Sill again: the device's own pointer move and viewport held while Picture in
-                // Picture showed the picture elsewhere go now (#291), once the scene reads its new state.
-                DispatchQueue.main.async { self.pictureBackInSill() }
             }
         }
         for name in [UIApplication.willResignActiveNotification, UIScene.willDeactivateNotification] {
@@ -1269,11 +1154,8 @@ final class StreamClient: ObservableObject {
     }
 
     /// Whether the picture can be shown now: its window's scene is in the foreground and active (or,
-    /// while it is in no window, Sill is active), or Picture in Picture shows it playing
-    /// (PictureInPicturePolicy.pictureWatched, #291). Main thread.
-    private var pictureActive: Bool {
-        PictureInPicturePolicy.pictureWatched(sceneForegroundActive: sceneInFront, pip: pictureInPictureState)
-    }
+    /// while it is in no window, Sill is active). Main thread.
+    private var pictureActive: Bool { sceneInFront }
 
     /// This window's scene is in the foreground and active, or, while the picture is in no window, Sill is
     /// active. Main thread.
@@ -1282,124 +1164,10 @@ final class StreamClient: ObservableObject {
         return UIApplication.shared.applicationState == .active
     }
 
-    // MARK: - Picture in Picture (#291)
-
-    /// This device's switch for Picture in Picture (the Settings panel's This iPad group;
-    /// docs/picture-in-picture-plan.md): `PictureInPicturePolicy.defaultOn` (off) unless set. The device's
-    /// own preference, never sent to the Mac; PictureInPictureHub reads it at each look.
-    static let pictureInPictureKey = "Sill.pictureInPicture"
-    static var pictureInPictureOn: Bool {
-        // `bool(forKey:)`, not `as? Bool`: a launch argument's "1" is a string, which it reads as @AppStorage
-        // does, so the switch and the rule always agree.
-        let defaults = UserDefaults.standard
-        return defaults.object(forKey: pictureInPictureKey) == nil ? PictureInPicturePolicy.defaultOn
-            : defaults.bool(forKey: pictureInPictureKey)
-    }
-
-    /// This session, as Picture in Picture's offer reads it (PictureInPicturePolicy.qualifies). Main thread.
-    var pictureInPictureSession: PictureInPicturePolicy.Session {
-        PictureInPicturePolicy.Session(switchOn: Self.pictureInPictureOn, supported: PictureInPicture.supported,
-                                       connected: connected, streaming: active != .none,
-                                       pictureCame: videoSize != .zero, covered: lockShade != nil)
-    }
-
-    /// Picture in Picture's state changed (PictureInPicture): the picture frozen or not, the sound heard or
-    /// not, what runs as in the foreground, the keyframe asks for a picture watched again or no longer, and
-    /// the device's own pointer move held or let go (PictureInPicturePolicy). Main thread.
-    func pictureInPictureChanged(from old: PictureInPicturePolicy.State, to new: PictureInPicturePolicy.State) {
-        pictureInPictureState = new
-        let frozen = PictureInPicturePolicy.frozen(new)
-        let view = displayView
-        queue.async { view.setFrozen(frozen) }
-        sound.setPictureInPicture(new)
-        runningChanged()
-        let front = sceneInFront
-        let watchedBefore = PictureInPicturePolicy.pictureWatched(sceneForegroundActive: front, pip: old)
-        let watchedNow = PictureInPicturePolicy.pictureWatched(sceneForegroundActive: front, pip: new)
-        if watchedNow, !watchedBefore {
-            // Shown again, in the Picture in Picture window: a layer iOS interrupted as Sill left is flushed and
-            // asked for (KeyframeRecovery), as when its window becomes active.
-            queue.async { view.checkLayer("as Picture in Picture shows it") }
-            considerKeyframeAsk()
-        } else if watchedBefore, !watchedNow {
-            // Seen nowhere now (paused, or stopped with Sill away): as when its window leaves the foreground.
-            keyframeRecovery.leftForeground()
-            keyframeAskWork?.cancel(); keyframeAskWork = nil
-        }
-        pictureBackInSill()
-        endSessionIfAway(from: old, to: new)
-    }
-
-    /// Picture in Picture ended with Sill in the background (PictureInPicturePolicy.endsSession, #379): the
-    /// session ends `endSettle` later (`endSessionInBackground`) if the rule still says so then and its
-    /// connection is still this one, so a return that lands just after the stop (the window's return
-    /// button) keeps it. Main thread.
-    private func endSessionIfAway(from old: PictureInPicturePolicy.State, to new: PictureInPicturePolicy.State) {
-        guard PictureInPicturePolicy.endsSession(from: old, to: new, appForeground: !appInBackground),
-              connected, let c = connection else { return }
-        #if DEBUG
-        // Both looks on the console, so a device shows which order iOS used (the return button's stop before
-        // or after Sill comes forward) and whether the second look kept a session.
-        print("pip: Picture in Picture ended with Sill in the background: looked at again in \(PictureInPicturePolicy.endSettle) s")
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + PictureInPicturePolicy.endSettle) { [weak self] in
-            guard let self else { return }
-            guard self.connected, self.connection === c,
-                  PictureInPicturePolicy.endsSession(from: old, to: self.pictureInPictureState, appForeground: !self.appInBackground)
-            else {
-                #if DEBUG
-                let why = !self.connected || self.connection !== c ? "the session ended another way, or moved to another connection"
-                    : !self.appInBackground ? "Sill is in front again: the session goes on"
-                    : "Picture in Picture is on again: the session goes on"
-                print("pip: Picture in Picture's end, looked at again: \(why)")
-                #endif
-                return
-            }
-            self.endSessionInBackground()
-        }
-    }
-
-    /// What waited while the picture showed only in Picture in Picture goes, once it no longer does and
-    /// Sill's window is in front: the device's own pointer move (`releaseOwedPointerMove`) and the last
-    /// viewport the stream screen asked for (`viewportHeld`). Main thread.
-    private func pictureBackInSill() {
-        guard !shownOnlyInPictureInPicture, sceneInFront else { return }
-        releaseOwedPointerMove()
-        if let v = viewportHeld {
-            viewportHeld = nil
-            sendViewport(v)
-        }
-    }
-
-    /// The picture shows only in Picture in Picture: it is there and its window is not in front
-    /// (PictureInPicturePolicy.onlyInPictureInPicture). Nothing of the device's own goes to the Mac then,
-    /// no viewport, and the Mac's copies are not written to this device's clipboard. Main thread.
-    var shownOnlyInPictureInPicture: Bool {
-        PictureInPicturePolicy.onlyInPictureInPicture(sceneForegroundActive: sceneInFront, pip: pictureInPictureState)
-    }
-
-    /// A viewport the stream screen asked for while the picture showed only in Picture in Picture
-    /// (`sendViewport`): a layout iOS makes for its snapshots must not resize the Mac's window or restart its
-    /// stream. Sent once Sill's window is in front again (`pictureBackInSill`); forgotten with the session.
-    /// Main thread.
-    var viewportHeld: Viewport?
-
-    /// `appInForeground` from the app's background state and Picture in Picture (PictureInPicturePolicy.running).
-    /// Main thread.
+    /// `appInForeground` from the app's background state. Main thread.
     private func runningChanged() {
-        let running = PictureInPicturePolicy.running(appForeground: !appInBackground, pip: pictureInPictureState)
-        guard running != appInForeground else { return }
-        appInForeground = running
-        #if DEBUG
-        if appInBackground, Self.pictureInPictureOn {
-            print("pip: Sill " + (running ? "runs as in the foreground: Picture in Picture keeps it running" : "is in the background"))
-        }
-        #endif
+        appInForeground = !appInBackground
     }
-
-    /// The device's own input waits: the tour shows, or the picture shows only in Picture in Picture
-    /// (`shownOnlyInPictureInPicture`). Main thread.
-    private var deviceInputHeld: Bool { inputPaused || shownOnlyInPictureInPicture }
 
     /// Asks the Mac for one keyframe (kind 44) when KeyframeRecovery says one is owed and due, and looks
     /// again when an ask the spacing holds back is due, or when the keyframe of an ask that is out is
@@ -1445,42 +1213,9 @@ final class StreamClient: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, at - now), execute: work)
     }
 
-    /// Kind 44, noted as this connection's last ask (`lastKeyframeAskAt`) for the recording's spacing: the Mac
-    /// takes one a second and drops the rest. Main thread.
+    /// Kind 44: the Mac takes one a second and drops the rest. Main thread.
     func sendKeyframeRequest() {
         send(.keyframeRequest, payload: Data())
-        lastKeyframeAskAt = ProcessInfo.processInfo.systemUptime
-    }
-
-    /// While the picture recovery's ask is out and its interruption open: when its keyframe stops being due (its
-    /// ask plus `answerWait`), so a recording's ask waits for it (RecordingPolicy.keyframeAsk); nil otherwise.
-    /// Main thread.
-    var recoveryAskDueUntil: TimeInterval? {
-        guard keyframeRecovery.open, keyframeRecovery.asked, let last = keyframeRecovery.lastAsk else { return nil }
-        return last + KeyframeRecovery.answerWait(worstRttMs: lastRttMaxMs)
-    }
-
-    /// The recovery's last ask (systemUptime), which an awaited recording ask counts from. Main thread.
-    var recoveryLastAsk: TimeInterval? { keyframeRecovery.lastAsk }
-
-    /// How long an ask waits for its keyframe on this link (KeyframeRecovery.answerWait). Main thread.
-    var keyframeAnswerWait: TimeInterval { KeyframeRecovery.answerWait(worstRttMs: lastRttMaxMs) }
-
-    /// "1": `rec` taps the stream from here on, the session's newest parameter sets, last keyframe and sound
-    /// format first. On `queue`.
-    func installRecordingTap(_ rec: StreamRecorder) {
-        rec.begin(sets: lastParameterSetsData, lastKeyframe: keptKeyframe(), audioFormat: lastAudioFormat)
-        recordingTap = rec
-    }
-
-    /// The light, now: where the movie starts (StreamRecorder.light). On `queue`.
-    func recordingLight(_ rec: StreamRecorder) -> RecordingPolicy.StartPoint {
-        rec.light(arrival: CACurrentMediaTime(), lastKeyframe: keptKeyframe(), framesSinceKeyframe: framesSinceKeyframe)
-    }
-
-    /// The session's last keyframe as the recorder takes it. On `queue`.
-    private func keptKeyframe() -> StreamRecorder.Frame? {
-        lastKeyframe.map { StreamRecorder.Frame(id: -1, data: $0.frame, stamp: $0.stamp, arrival: $0.arrival, isKeyframe: true) }
     }
 
     /// Starts the network browser, once; from then on it is only made again (`rebuildBrowser`). The
@@ -1569,26 +1304,11 @@ final class StreamClient: ObservableObject {
     /// (DiscoveryPolicy.rebuildBrowser: iOS may have made their connection to mDNSResponder defunct while the
     /// app was suspended, and said nothing yet), and the automatic reconnect's count of dials starts again:
     /// the person is back, so a listed row is dialled at once. Only after the app was seen going to the
-    /// background with nothing keeping it running: a stay that Picture in Picture covered throughout is none
-    /// (`appInForeground` stayed true, #291). Main thread.
+    /// background. Main thread.
     private func cameForward() {
         let wasInBackground = !appInForeground
         appInBackground = false
         runningChanged()
-        // A session that ended with Picture in Picture in the background (#379): its reconnect starts now, as
-        // for a loss seen now, as a session the Mac dropped while iOS had Sill suspended is seen on the return.
-        if var r = reconnectAtReturn {
-            reconnectAtReturn = nil
-            if !connected, reconnect == nil {
-                r.lostAt = ProcessInfo.processInfo.systemUptime
-                r.pathAtLoss = pathSignature
-                reconnect = r
-                scheduleReconnectRetry()
-                #if DEBUG
-                print("pip: back in Sill: the reconnect of the session Picture in Picture's end closed starts")
-                #endif
-            }
-        }
         guard browsing, wasInBackground else { return }
         rebuildIfDue(.network, cameForward: true)
         if nearbyBrowser != nil { rebuildIfDue(.nearby, cameForward: true) }
@@ -1746,9 +1466,6 @@ final class StreamClient: ObservableObject {
     /// seen with `p` is remembered as one whose door speaks TLS (`homeTLS`, docs/home-pairing-plan.md
     /// §7.3). Main thread.
     func recomputeMacs() {
-        #if DEBUG
-        if mockDiscovery { return }
-        #endif
         // Each result's interfaces twice, as NWInterface, to dial on, and as the policy spells them,
         // its key (the browser that delivered it, its name and domain: DiscoveryPolicy.RowRecordKey)
         // and its TXT record (its tag, which names a saved Mac, and its home door, `p`), nil when it
@@ -1889,9 +1606,6 @@ final class StreamClient: ObservableObject {
     /// Runs the policy on what is known now: starts or stops the nearby browser, shows the hint,
     /// keeps an idle status line in step, and looks again at the network's 3 s mark. Main thread.
     func updateDiscovery() {
-        #if DEBUG
-        if mockDiscovery { return }
-        #endif
         let now = ProcessInfo.processInfo.systemUptime
         let out = DiscoveryPolicy.decide(DiscoveryPolicy.Input(
             now: now, connected: connected, onNetwork: Set(networkResults.map { Self.serviceName(of: $0.result) }),
@@ -1933,13 +1647,6 @@ final class StreamClient: ObservableObject {
     /// ready. Main thread.
     func searchNearby() {
         askedNearby = true
-        #if DEBUG
-        if mockDiscovery {
-            // The button shows only under the hint, where updateDiscovery leaves the status alone.
-            searchingNearby = true
-            return
-        }
-        #endif
         updateDiscovery()
     }
 
@@ -1963,16 +1670,6 @@ final class StreamClient: ObservableObject {
     /// the saved Mac's addresses through the remote door. At home the row's door decides the rest
     /// (`dial`): a pinned session, the ask, a session on an open door, a plain one, or nothing.
     func connect(to mac: FoundMac) {
-        #if DEBUG
-        if mockDiscovery {
-            switch mac.route {
-            case .direct: status = "Connecting to \(mac.name) directly…"
-            case .remote: status = "Connecting to \(mac.name) remotely…"
-            case .network: status = "Connecting to \(mac.name)…"
-            }
-            return
-        }
-        #endif
         reconnect = nil      // a tap starts afresh
         cancelHomeAsk()      // …and so does an ask still under way
         if mac.route == .remote, let id = mac.macID {
@@ -2284,7 +1981,7 @@ final class StreamClient: ObservableObject {
 
     /// The session is connected: at `.ready` for a plain door, at its first window list over TLS
     /// (`homeSessionReady`). The automatic reconnect's session (its `reconnect` is kept until now; a
-    /// tap clears it) goes on with the last session's tour decision. The reconnect ends, the nearby
+    /// tap clears it) keeps the last session's auto-lock hold. The reconnect ends, the nearby
     /// search stops, and a session over AWDL or on Wi-Fi with the cable listed may move at once. Main
     /// thread.
     func markConnected(endpoint: NWEndpoint?, name: String) {
@@ -3874,11 +3571,6 @@ final class StreamClient: ObservableObject {
     /// never delivered its window list: the connect screen never left, and its Remote rows must not
     /// vanish for another 3 s. Main thread.
     func tearDown(status: String, restartSearch: Bool = true) {
-        // Picture in Picture shows nothing of a session that has ended: it stops (PictureInPicturePolicy.stops;
-        // the reconnect runs when Sill comes back, as after any stay in the background).
-        pictureInPicture.end(.sessionEnded, why: "the session ended (\(status))")
-        // A recording ends with its session (RecordingPolicy.Ending.sessionEnded), its movie finished.
-        stopRecording(.sessionEnded)
         abandonMove()
         resetPath()
         lastMoveAttempt = nil
@@ -3907,7 +3599,6 @@ final class StreamClient: ObservableObject {
         // session's stream outlives it.
         queue.async {
             self.lastParameterSets = nil; self.lastKeyframe = nil; self.keyframeWanted = nil
-            self.lastParameterSetsData = nil; self.framesSinceKeyframe = 0; self.lastAudioFormat = nil; self.recordingTap = nil
             self.pendingMove = nil; self.pendingCursorKind = nil; self.stopMeasuring()
         }
         firstListDeadline?.cancel()
@@ -3921,7 +3612,6 @@ final class StreamClient: ObservableObject {
         hostPinch = nil
         hostPencil = nil
         hostKeyRepeat = nil
-        hostRecordings = nil
         hostDesktopDisplays = nil
         hostDesktopDisplay = nil
         hostDesktopDisplayNames = nil
@@ -3938,9 +3628,6 @@ final class StreamClient: ObservableObject {
         recentRttMedians = []
         slowLink = false
         resetPointer()
-        // A tour cut short by the session's end takes its pause with it, and a held pointer move.
-        pointerMoveOwed = false
-        inputPaused = false
         // After the pointer goes (hiding it re-sends the viewport 200 ms later): nothing of this
         // session's viewport may reach the next connection, which may already be dialling.
         forgetViewport()
@@ -3973,15 +3660,10 @@ final class StreamClient: ObservableObject {
         apps = []
         videoSize = .zero
         displayView.clear()
-        // Never frozen for the next session (its end stopped Picture in Picture, paused or not): on the
-        // render queue, after a pause's freeze still queued there (#291).
-        let view = displayView
-        queue.async { view.setFrozen(false) }
         // Nor an interruption of its picture: the next session's starts afresh.
         keyframeRecovery = KeyframeRecovery()
         keyframeAskWork?.cancel()
         keyframeAskWork = nil
-        lastKeyframeAskAt = nil
         // Nothing of a Mac's settings outlives its connection: the next one sends them afresh.
         settings.reset()
         soundAcrossMove = nil
@@ -4081,10 +3763,6 @@ final class StreamClient: ObservableObject {
         choicesSent += 1
         onCaretMayMove?()   // the Mac raises what it picks: its caret is in another window
         sendAfterInput(.selectSource, Wire.encode(source))
-        #if DEBUG
-        // Layout harness (mock, no connection): show the pick locally so taps can be checked.
-        if connection == nil { DispatchQueue.main.async { self.active = source } }
-        #endif
     }
 
     /// The Desktop on this device's own initiative (DiscoveryPolicy.autoDesktop): a connection's first
@@ -4202,22 +3880,14 @@ final class StreamClient: ObservableObject {
         case .magnify, .rotate: guard PinchRouting.macTakes(hostPinch) else { return }
         default: break
         }
-        // Every input passes here, a hover and a flick's coast included: the tour's rule counts it
-        // as something happening (StreamScreen.considerTour).
+        // Every input passes here, a hover and a flick's coast included.
         lastInputAt = ProcessInfo.processInfo.systemUptime
         if byPerson {
             lastPersonInputAt = lastInputAt
             DeviceIdleTimer.shared.used()      // the person is at the device: auto-lock held off again (PR #230)
-            PictureInPictureHub.shared.used(self)   // with several windows, the one used last offers it (#291)
         }
         // A click or a key from any view: what the input view remembers of what was typed goes (#138).
         if TextInputRules.movesCaret(event) { onCaretMayMove?() }
-        #if DEBUG
-        // The tour takes every touch and the keyboard while it shows, and holds back the pointer's
-        // move to a new frame's middle, so nothing should get here then; the one case expected is a
-        // flick's coast still running out under Take the Tour.
-        if inputPaused { print("tour: INPUT SENT WHILE THE TOUR SHOWED: \(event)") }
-        #endif
         queue.async { [weak self] in
             guard let self else { return }
             // Every input hands this device the pointer, coalesced moves included, here where the
@@ -4347,9 +4017,6 @@ final class StreamClient: ObservableObject {
     /// only, and everything else at once, after a move or hover still waiting. Main thread.
     func sendPen(_ input: PenInput) {
         lastInputAt = ProcessInfo.processInfo.systemUptime
-        #if DEBUG
-        if inputPaused { print("tour: INPUT SENT WHILE THE TOUR SHOWED: pen \(input.phase)") }
-        #endif
         let payload = Wire.encode(input)
         let place = input.samples?.last.map { CGPoint(x: $0.x, y: $0.y) }
         let latestOnly = input.phase == PenInput.hover
@@ -4482,9 +4149,6 @@ final class StreamClient: ObservableObject {
         presence.follow(pointerFeed.current)
         guard presence.recentresOnNewFrame(now: ProcessInfo.processInfo.systemUptime) else { return }
         setOwnPointer(CGPoint(x: 0.5, y: 0.5), from: presence.origin)
-        // While the tour shows nothing goes to the Mac as input, nor while Picture in Picture shows the
-        // picture outside Sill's window (#291): its cursor follows at the end.
-        if deviceInputHeld { pointerMoveOwed = true; return }
         sendInput(.pointer(.move, x: 0.5, y: 0.5), byPerson: false)
     }
 
@@ -4682,9 +4346,6 @@ final class StreamClient: ObservableObject {
         case .parameterSets:
             if let ps = ParameterSets(encoded: data) {
                 lastParameterSets = ps
-                if data != lastParameterSetsData { framesSinceKeyframe += 1 }   // a new picture: the kept keyframe is not it
-                lastParameterSetsData = data
-                recordingTap?.parameterSets(data, arrival: CACurrentMediaTime())
                 onParameterSets?(ps)
             }
         case .frame:
@@ -4696,7 +4357,6 @@ final class StreamClient: ObservableObject {
             if age.isFinite { frameAgeSamples.append(min(max(age, 0), Self.sampleCeilingMs)) }
             frameCounter += 1
             let arrival = CACurrentMediaTime()
-            framesSinceKeyframe = header.isKeyframe ? 0 : framesSinceKeyframe + 1
             if header.isKeyframe, let ps = lastParameterSets {
                 lastKeyframe = (data, ps, header.timestamp, arrival)   // the tile's picture (ConnectionList); its payload, not a copy
                 if let token = keyframeWanted {
@@ -4710,9 +4370,6 @@ final class StreamClient: ObservableObject {
                 DispatchQueue.main.async { self.lockShadeChanged(LockedMac.shade(self.lockShade, frameIsKeyframe: true)) }
             }
             frameForSound(header)
-            // The recording takes every frame as it came, before the display's own waits (Picture in Picture's
-            // pause, a flushed layer, a locked Mac's blank): docs/recording-plan.md, rule 5.
-            recordingTap?.frame(data, stamp: header.timestamp, isKeyframe: header.isKeyframe, arrival: arrival)
             onFrame?(data, header.isKeyframe)
         case .windowList:
             guard let list = Wire.decode(WindowList.self, from: data) else { return }
@@ -4755,7 +4412,6 @@ final class StreamClient: ObservableObject {
                 if self.hostGestures != list.gestures { self.hostGestures = list.gestures }
                 if self.hostPinch != list.pinch { self.hostPinch = list.pinch }
                 self.hostKeyRepeat = list.keyRepeat
-                if self.hostRecordings != list.recordings { self.hostRecordings = list.recordings }
                 self.desktopStopsChanged(list)
                 // A locked Mac's list has no windows: the drawer and the panel say why, the cover over the
                 // stream too (LockedMac).
@@ -5109,9 +4765,6 @@ extension StreamClient {
         settingsProblem = nil
         send(.changeSettings, payload: Wire.encode(out))
         scheduleSettingsExpiry()
-        #if DEBUG
-        if connection == nil { mockAnswer(out) }
-        #endif
     }
 
     /// A state from the Mac: a broadcast, or the answer to one of this device's picks. Main thread.
@@ -5157,8 +4810,7 @@ extension StreamClient {
     /// policy compares with the browsers' results, not the window list's Mac name: Bonjour renames
     /// a registration that clashes ("Mac (2)") while the window list still says "Mac", and that Mac
     /// would then look missing from the network at every launch. A connection by address
-    /// (-SillConnect) has no such name and teaches nothing, and neither do the DEBUG mock's answers
-    /// (no connection). Main thread.
+    /// (-SillConnect) has no such name and teaches nothing. Main thread.
     private func rememberDirectWireless(_ state: HostSettingsState) {
         guard let c = connection, case .service(let name, _, _, _) = c.endpoint else { return }
         let next = DiscoveryPolicy.remember(directWirelessMacs, mac: name, directWireless: state.settings.directWireless)
@@ -5186,9 +4838,6 @@ extension StreamClient {
 
     /// Picks the Mac never answered go back to its value, with the problem shown inline.
     private func expireSettings() {
-        #if DEBUG
-        if mockFrozen { return }
-        #endif
         if settings.expire(now: ProcessInfo.processInfo.systemUptime, timeout: settingsTimeout) {
             settingsProblem = "\(macName.isEmpty ? "The Mac" : macName) didn’t answer. Try again."
         }
@@ -5196,33 +4845,6 @@ extension StreamClient {
     }
 
     #if DEBUG
-    /// The layout harness has no Mac: answer a pick after 0.35 s the way a host would, over the
-    /// mock's state at that moment, refusing the virtual display where the mock has none, and Direct
-    /// Wireless on a session it says is not paired. The readout follows as a restart would make it.
-    /// Nothing under `mockFrozen`.
-    private func mockAnswer(_ out: HostSettingsChange) {
-        guard !mockFrozen else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, self.connection == nil, var state = self.settings.host else { return }
-            var ok = out
-            if ok.virtualDisplay == true, !state.virtualDisplayAvailable { ok.virtualDisplay = nil }
-            if !state.takesDirectWireless || self.remoteRoute != nil { ok.directWireless = nil }
-            let before = state.settings
-            state.settings = ok.applied(to: before)
-            if var stream = state.stream {
-                stream.mbps = state.settings.bitrate * stream.fps / 60 / 1_000_000
-                if !state.softwareEncoder, state.settings.captureScale != before.captureScale {
-                    let f = state.settings.captureScale / before.captureScale
-                    stream.width = Int(Double(stream.width) * f) & ~1
-                    stream.height = Int(Double(stream.height) * f) & ~1
-                }
-                state.stream = stream
-            }
-            state.answering = out.token
-            self.receiveSettings(state)
-        }
-    }
-
     /// `-SillConnect host:port`: connect straight to an address, through the home door. The
     /// synthetic test hosts stay off Bonjour, so this is how the simulator reaches `SillHost
     /// --synthetic` and the bare `SillMenuBar --synthetic` (`address(argument:)` reads it). It never
@@ -5355,9 +4977,6 @@ extension StreamClient {
             #endif
             send(.fetchMenu, payload: Wire.encode(request))
             scheduleMenusExpiry()
-            #if DEBUG
-            if connection == nil { mockAnswer(request) }
-            #endif
         case .joined:
             menuCompletions[key] = completion
             #if DEBUG
@@ -5378,7 +4997,6 @@ extension StreamClient {
             sendAfterInput(.pressMenuItem, Wire.encode(request))
             #if DEBUG
             print("menus: chose \(row.title) (\(request.id ?? ""))")
-            if connection == nil { mockAnswer(request) }
             #endif
         case .refused(let refusal)?:
             menuRefused(refusal)
@@ -5486,30 +5104,6 @@ extension StreamClient {
     }
 
     #if DEBUG
-    /// The harness's menus: the mock Mac's top level, as if the Mac had sent it on this connection.
-    func showMockMenus(_ mock: MockCatalog.MacMenus) {
-        mockMenus = mock
-        receiveMenus(mock.topLevel)
-    }
-
-    /// The mock Mac answers a fetch after its delay (never, for `timeout`), as a host would.
-    private func mockAnswer(_ request: FetchMenu) {
-        guard let mock = mockMenus, let delay = mock.fetchDelay else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.connection == nil, self.mockMenus != nil else { return }
-            self.receiveMenus(mock.answer(request))
-        }
-    }
-
-    /// …and a choice after 0.2 s: pressed, or refused (`refuse`).
-    private func mockAnswer(_ request: PressMenuItem) {
-        guard let mock = mockMenus else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self, self.connection == nil, self.mockMenus != nil else { return }
-            self.receiveMenus(mock.answer(request))
-        }
-    }
-
     /// A menu or item by its titles from the top level ("File/Save"), each level fetched as a tap on
     /// it would fetch it: the harness's way to open a submenu or choose an item without a tap. The
     /// row, and the top level's version when it is one of the Mac's menus; nil when a title is not

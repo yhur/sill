@@ -162,7 +162,6 @@ final class DeviceIdleTimer {
             if !front { entries[i].frontSince = nil } else if entries[i].frontSince == nil { entries[i].frontSince = now }
             let used = DeviceIdlePolicy.lastUse(.init(input: client.lastPersonInputAt, control: client.lastActionAt,
                                                       session: client.personSessionAt, front: entries[i].frontSince,
-                                                      recording: client.recordingHoldsAwake(now: now),
                                                       transfer: client.lastFileProgressAt))
             windows.append(DeviceIdlePolicy.Window(foregroundActive: front, streaming: streaming, lastUsedAt: used))
         }
@@ -197,6 +196,37 @@ final class DeviceIdleTimer {
     #else
     private static let limit = DeviceIdlePolicy.idleLimit
     #endif
+}
+
+/// The stream screen's coordinate space (`StreamScreen` names it): the stream panel's frame and the
+/// Keyboard toggle's are in it.
+enum ScreenSpace {
+    static let name = "sill.screen"
+}
+
+/// The stream screen's arrangement: sideways, upright on an iPad, or a phone's upright layout.
+enum ScreenLayout: Hashable {
+    case landscape, portrait, phone
+}
+
+/// Where the stream panel is on the screen now (ScreenSpace), for the clipboard's and the files' chips.
+struct StreamPanelKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+extension View {
+    /// Reports this view's frame as the stream panel's (StreamPanelKey). A clear background: nothing drawn,
+    /// nothing hit-tested.
+    func streamPanelFrame() -> some View {
+        background {
+            GeometryReader { g in
+                Color.clear.preference(key: StreamPanelKey.self, value: g.frame(in: .named(ScreenSpace.name)))
+            }
+        }
+    }
 }
 
 struct StreamScreen: View {
@@ -264,28 +294,10 @@ struct StreamScreen: View {
     @State private var linkLine = LinkLine()
     @State private var linkLineCheck: Task<Void, Never>? = nil
 
-    // The first-run tour (TourPolicy, TourOverlay; docs/first-run-walkthrough-plan.md). One stream
-    // screen is one session. What the session decided is `client.tourSession`, which outlives the
-    // screen: the automatic reconnect's session goes on with it (TourPolicy.nextSession).
-    /// The tour on screen, if any. While it shows the layouts take no touch and the keyboard is down.
-    @State private var tour: TourRun? = nil
-    /// Where the tour's targets are, as the layout on screen reports them.
-    @State private var tourTargets: [TourTarget: CGRect] = [:]
+    /// Where the stream panel is, as the layout on screen reports it (StreamPanelKey): the chips' place.
+    @State private var streamPanel: CGRect? = nil
     /// The Keyboard toggle on the Duo's inner display (#215), while it shows: the clipboard's chip keeps clear.
     @State private var keyboardToggleFrame: CGRect? = nil
-    /// This session's first picture (the Mac's name, a frame size, a source), systemUptime.
-    @State private var pictureAt: Double? = nil
-    /// The layout on screen (nil until the screen has a size), and when it began.
-    @State private var tourLayout: TourLayout? = nil
-    @State private var layoutAt: Double = ProcessInfo.processInfo.systemUptime
-    /// The decision waiting out its beat.
-    @State private var tourWait: Task<Void, Never>? = nil
-    /// Every touch on the screen, taken by none.
-    @State private var touches = TouchWatch()
-    @State private var tourStore = TourStore()
-    /// The keyboard comes back when the tour ends: it was up when the tour came, or when the
-    /// Settings panel that started it opened.
-    @State private var tourKeyboardAfter = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     /// The Duo's hinge (iOS 27.1, DuoPostureReader): with the fold, the book and laptop poses.
     @Environment(\.duoEnvironment) private var duoEnvironment
@@ -347,13 +359,6 @@ struct StreamScreen: View {
     @State private var shakeToUndoTurnedOff = false
     static let fullScreenHintsKey = "Sill.fullScreenHints"
     #if DEBUG
-    /// The console says once when a decision starts to wait.
-    @State private var tourWaitLogged: Double? = nil
-    /// `-SillTourPress skip@S` skips once.
-    @State private var tourSkipPressed = false
-    #endif
-
-    #if DEBUG
     /// DEBUG only, for the layout harness: start on a given state so a posture can be photographed
     /// with the drawer already open. `StreamScreen(client:)` still means exactly what it did.
     init(client: StreamClient, drawerOpen: Bool = false, keyboardShown: Bool = false,
@@ -406,7 +411,7 @@ struct StreamScreen: View {
         // behind each one.
         GeometryReader { geo in
             let duo = DuoLayout.of(geo.size)
-            let layout: TourLayout = duo == .innerLandscape || duo == .outerLandscape ? .landscape
+            let layout: ScreenLayout = duo == .innerLandscape || duo == .outerLandscape ? .landscape
                 : (DuoLayout.drawsPhone(geo.size) ? .phone : .portrait)
             // The fold across this screen, in its own space (iOS 27.1 on the Duo; else as before).
             let posture = DuoPosture.read(geo, duoEnvironment)
@@ -415,7 +420,7 @@ struct StreamScreen: View {
             // sideways, on an iPad, on the iPhone Duo (a hinge), and where the picture would be no
             // larger (Display Zoom at 320 pt wide). While the Settings panel is open, Larger Picture
             // as it was in effect when it opened (`largerPictureHeld`). The arrangement, its viewport
-            // (PortraitStreamScreen's picture) and the tour's targets and words all follow from this.
+            // (PortraitStreamScreen's picture) follow from this.
             let largerKeyboard = layout == .phone
                 ? PhonePortraitLayout.keyboard(for: geo.size, largerPicture: largerPictureHeld ?? largerPictureNow,
                                                foldable: posture.hinge != .unknown) : nil
@@ -439,9 +444,9 @@ struct StreamScreen: View {
                 Group {
                     layouts(duo, size: geo.size, posture: posture, largerKeyboard: largerKeyboard, hidden: hidden, room: room)
                 }
-                // Under the pairing overlay, the tour and Settings nothing takes a touch: not the bar, and
+                // Under the pairing overlay and Settings nothing takes a touch: not the bar, and
                 // not the stream's UIKit input view (nor, so, the Pencil, a hover or a key).
-                .allowsHitTesting(!overlayShown && tour == nil && !settingsOpen)
+                .allowsHitTesting(!overlayShown && !settingsOpen)
                 // Under Settings, which covers all of it, nothing for VoiceOver either (the pane is modal too).
                 .modifier(HiddenUnderSettings(hidden: settingsOpen))
                 // The pointer sprite follows the layout and touch mode: the trackpad's arrow shows in
@@ -472,7 +477,7 @@ struct StreamScreen: View {
                 }
                 // Files and photos (FileChip, docs/files-plan.md §10): the clipboard chip's place and rules,
                 // and while it shows the clipboard's chip waits (files first: the overview's §2.3).
-                if fileChipAllowed, FileChip.shows(client), let panel = tourTargets[.stream] {
+                if fileChipAllowed, FileChip.shows(client), let panel = streamPanel {
                     let corner = ClipboardPolicy.chipCorner(landscape: layout == .landscape, linkLineShown: streamLine != nil)
                     let widest = corner == .bottomTrailing ? DuoPosture.clipboardChipMaxWidth(panel: panel, toggle: keyboardToggleFrame)
                                                            : max(0, panel.width - 16)
@@ -488,19 +493,7 @@ struct StreamScreen: View {
                 // Paste button and Dismiss take their touches over the stream's UIKit input view, and
                 // nothing else does (the frame around it is empty). Near the bar, off the link's line,
                 // inside the stream panel's corner; never while something is open over the stream.
-                // A recording's note (#284) in the chip's corner; the chip waits while it shows.
-                if clipboardChipAllowed, let note = client.recordingNote, let panel = tourTargets[.stream] {
-                    let corner = ClipboardPolicy.chipCorner(landscape: layout == .landscape, linkLineShown: streamLine != nil)
-                    let widest = corner == .bottomTrailing ? DuoPosture.clipboardChipMaxWidth(panel: panel, toggle: keyboardToggleFrame)
-                                                           : max(0, panel.width - 16)
-                    RecordingNoteView(note: note)
-                        .frame(maxWidth: widest, alignment: .trailing)
-                        .padding(8)
-                        .frame(width: panel.width, height: panel.height,
-                               alignment: corner == .topTrailing ? .topTrailing : .bottomTrailing)
-                        .position(x: panel.midX, y: panel.midY)
-                        .transition(.opacity)
-                } else if clipboardChipAllowed, client.clipboardChip || client.clipboardNote != nil, let panel = tourTargets[.stream] {
+                if clipboardChipAllowed, client.clipboardChip || client.clipboardNote != nil, let panel = streamPanel {
                     let corner = ClipboardPolicy.chipCorner(landscape: layout == .landscape, linkLineShown: streamLine != nil)
                     // Never over the Keyboard toggle in the pane's other bottom corner (#215).
                     let widest = corner == .bottomTrailing ? DuoPosture.clipboardChipMaxWidth(panel: panel, toggle: keyboardToggleFrame)
@@ -516,36 +509,15 @@ struct StreamScreen: View {
                 // Settings (docs/settings-pane-plan.md): a whole-screen pane over everything above, a sibling after
                 // the layouts so it takes every touch over the stream's UIKit input view, as the pairing overlay
                 // does. The layouts stay as they are under it (no viewport changes, the picture keeps decoding).
-                // The tour and the pairing overlay close it before they come (its zIndex keeps it over them while
+                // The pairing overlay closes it before it comes (its zIndex keeps it over them while
                 // it slides away). Its bottom inset, the home indicator's, is the window's (`deviceInsets`): this
                 // reader ignores the bottom edge and so reports none there (the review of #393: Disconnect sat
                 // 16 pt from the edge, in the home indicator's 34).
                 if settingsOpen {
                     HostSettingsPanel(client: client, close: { closeSettings(.done) }, pairThisDevice: openPairingOverlay,
-                                      takeTour: takeTour, whatsNew: showWhatsNew, fullScreen: fullScreenRow, bottomInset: insets.bottom)
+                                      fullScreen: fullScreenRow, bottomInset: insets.bottom)
                         .transition(settingsTransition)
                         .zIndex(1)
-                }
-                // The tour: a sibling above the layouts, as the pairing overlay is, and under it: an
-                // outside link puts the tour aside until the overlay has closed.
-                if let run = tour, !overlayShown {
-                    // With Larger Picture no thumbnails: the bar card is about Apps, and the cards
-                    // upright stand in the picture's whole room, the black under a short picture. The
-                    // words follow what this Mac and this device have now (TourFeatures).
-                    let features = withPinch(tourFeatures)
-                    let copy = tourCopy(run, layout, keysOnItsSide: posture.onInnerDisplay,
-                                        thumbnails: largerKeyboard == nil, features: features)
-                    TourOverlay(run: run, copy: copy,
-                                layout: layout, targets: tourTargets,
-                                thumbnails: largerKeyboard == nil,
-                                room: largerKeyboard.map { PhonePortraitLayout(size: geo.size, keyboard: $0).picture },
-                                screen: geo.size, bottomInset: geo.safeAreaInsets.bottom,
-                                next: tourNext, skip: tourSkip, openSettings: tourOpenSettings)
-                        .transition(.opacity)
-                        #if DEBUG
-                        // The console's line for the photo gates: each card's rows and what they looked at.
-                        .onChange(of: Self.tourRowsLine(run, copy, features), initial: true) { _, line in print(line) }
-                        #endif
                 }
                 // A sibling in the same stack, not an `.overlay`: over the stream's UIKit input
                 // view, only a sibling drawn after it received the touches (measured on the
@@ -555,10 +527,9 @@ struct StreamScreen: View {
                                    close: { withAnimation(.easeOut(duration: 0.2)) { pairingOverlay = false } })
                 }
             }
-            .coordinateSpace(.named(TourSpace.name))
-            .onPreferenceChange(TourTargetsKey.self) { tourTargets = $0 }
+            .coordinateSpace(.named(ScreenSpace.name))
+            .onPreferenceChange(StreamPanelKey.self) { streamPanel = $0 }
             .onPreferenceChange(KeyboardToggleFrameKey.self) { keyboardToggleFrame = $0 }
-            .onChange(of: layout, initial: true) { _, now in layoutChanged(to: now) }
             .onChange(of: hiddenRoom.size, initial: true) { _, size in hiddenRoomSize = size }
             // A thumbnail's lights hang from the strip, which Larger Picture's arrangement has none
             // of: when the arrangement changes under them (what streams changed, or a turn), they
@@ -569,7 +540,6 @@ struct StreamScreen: View {
                 #endif
                 closeWindowMenu()
             }
-            .background(TouchWatcher(watch: touches))
             // Full screen's edges on the window: the swipe in from the left edge and the pointer at the edge
             // while the interface is hidden (nothing while it shows), the shake, and whether the window covers
             // the screen.
@@ -691,8 +661,6 @@ struct StreamScreen: View {
         .onChange(of: linkLineAllowed) { _, _ in updateLinkLine() }
         // The off-console view (docs/off-console-plan.md): VoiceOver hears what the picture is, once, as it comes.
         .onChange(of: client.lockView) { _, on in if on { AccessibilityNotification.Announcement(LockedMac.viewLine).post() } }
-        // The tour: the first picture starts its beat; an outside link puts it aside and back.
-        .onChange(of: pictureReady, initial: true) { _, ready in if ready { pictureCame() } }
         // The bar's own controls used, by a tap or by VoiceOver, Switch Control, Voice Control or
         // Full Keyboard Access (none of which makes a touch): something happening, for its rule.
         .onChange(of: drawerOpen) { _, _ in client.noteAction() }
@@ -700,13 +668,7 @@ struct StreamScreen: View {
         .onChange(of: keyboardShown) { _, _ in client.noteAction() }
         .onChange(of: scaleOpen) { _, _ in client.noteAction() }
         .onChange(of: textScale) { _, _ in client.noteAction() }
-        .onChange(of: tourCard, initial: true) { _, card in tourCardChanged(card) }
-        .onChange(of: tourVoiceOver) { _, _ in carryTour(reason: "VoiceOver") }
-        // The session is over: a decision still waiting out its beat must not land in the next
-        // session's `client.tourSession`.
         .onDisappear {
-            tourWait?.cancel()
-            tourWait = nil
             // Shake to Undo back for the rest of the app, should this screen go while hidden.
             if shakeToUndoTurnedOff {
                 UIApplication.shared.applicationSupportsShakeToEdit = true
@@ -724,8 +686,8 @@ struct StreamScreen: View {
     }
 
     /// Nothing open over the stream: the Settings panel (which has the callout), the drawer, the
-    /// pairing overlay, the first-run tour (its dim and card; VoiceOver is on its card meanwhile).
-    private var linkLineAllowed: Bool { !settingsOpen && !drawerOpen && !overlayShown && !tourOnScreen }
+    /// pairing overlay.
+    private var linkLineAllowed: Bool { !settingsOpen && !drawerOpen && !overlayShown }
 
     /// The clipboard's chip shows where the link's line may, and not over a thumbnail's lights or the
     /// Aa ruler either (the Settings panel has its own Paste), nor while the files' chip shows in its place.
@@ -737,7 +699,7 @@ struct StreamScreen: View {
 
     /// The chip itself on screen, not its note in its place: its time runs only then.
     private var clipboardChipOnScreen: Bool {
-        clipboardChipAllowed && client.clipboardChip && client.clipboardNote == nil && client.recordingNote == nil && tourTargets[.stream] != nil
+        clipboardChipAllowed && client.clipboardChip && client.clipboardNote == nil && streamPanel != nil
     }
 
     /// Runs LinkLine on the report and what is open, says the line once a spell, and looks again at
@@ -838,18 +800,10 @@ struct StreamScreen: View {
         guard !Self.launchArgumentsRan else { return }
         Self.launchArgumentsRan = true
         let defaults = UserDefaults.standard
-        let live = !client.mockDiscovery
         func after(_ seconds: Double, _ step: @escaping () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: step)
         }
-        // `-SillRecordFor S` (#284): Start Recording 3 s in (as Record Sound says), then its count, stopped S s after
-        // the light.
-        let recordFor = defaults.double(forKey: "SillRecordFor")
-        if recordFor > 0, live {
-            after(3) { client.startRecording() }
-            after(3 + Double(RecordingPolicy.countFrom) + recordFor) { client.stopRecording(.stop) }
-        }
-        if defaults.bool(forKey: "SillKeyboard"), live {
+        if defaults.bool(forKey: "SillKeyboard") {
             after(0.5) {
                 print("keyboard: -SillKeyboard 1, the input view takes first responder")
                 overlay.setKeyboard(shown: true)
@@ -978,7 +932,6 @@ struct StreamScreen: View {
             }
         }
         if fullScreen.startHidden, fullScreen.hint == .every { showHint() }
-        guard live else { return }
         client.runSoundArguments()
         // `-SillDesktopTapAt <s>[,<s>…]` (live): the Desktop button tapped at those seconds, as a finger does
         // (StreamClient.tapDesktop: with the Desktop streaming on a Mac of two stops or more, the next stop), so
@@ -1134,16 +1087,6 @@ struct StreamScreen: View {
         PinchRouting.owner(.fingers, zoomOnMac: pinchZoomsMac, macTakesPinch: PinchRouting.macTakes(client.hostPinch))
     }
 
-    /// The tour's features with Pinch and Rotate on ‹Mac› as fingers have them now (TourFeatures.pinchOnMac): the
-    /// picture's card says what a pinch does.
-    private func withPinch(_ features: TourFeatures) -> TourFeatures {
-        var f = features
-        f.pinchOnMac = fingersPinch == .mac
-        f.rotateOnMac = PinchRouting.turns(.fingers, zoomOnMac: pinchZoomsMac, rotate: rotateOnMac,
-                                           macTakesPinch: PinchRouting.macTakes(client.hostPinch))
-        return f
-    }
-
     /// What is open over the stream that takes the keyboard for itself or must keep keys from the Mac
     /// (HardwareKeyboardPolicy.Taker): while any is, a hardware keyboard's hold lets go, and it comes
     /// back when the last closes.
@@ -1151,7 +1094,6 @@ struct StreamScreen: View {
         var takers: Set<HardwareKeyboardPolicy.Taker> = []
         if settingsOpen { takers.insert(.settings) }
         if overlayShown { takers.insert(.pairing) }
-        if tour != nil { takers.insert(.tour) }
         if drawerOpen { takers.insert(.drawer) }
         if menusOpen { takers.insert(.menus) }
         return takers
@@ -1311,7 +1253,7 @@ struct StreamScreen: View {
         FullScreenPolicy.Situation(coversScreen: coversScreen,
                                    streaming: client.active != .none,
                                    somethingOpen: settingsOpen || drawerOpen || menusOpen || windowMenu != nil || scaleOpen,
-                                   tour: tour != nil,
+                                   tour: false,
                                    pairing: overlayShown,
                                    linkLine: linkReportLine != nil,
                                    lockCover: client.lockShade != nil,
@@ -1551,7 +1493,7 @@ struct StreamScreen: View {
             ? PhonePortraitLayout.keyboard(for: shown.size, largerPicture: largerPictureNow, foldable: posture.hinge != .unknown) : nil
         return layouts(duo, size: shown.size, posture: posture, largerKeyboard: keyboard, hidden: false, room: .zero, preview: true)
             .frame(width: shown.width, height: shown.height)
-            .transformPreference(TourTargetsKey.self) { $0 = [:] }
+            .transformPreference(StreamPanelKey.self) { $0 = nil }
             .transformPreference(KeyboardToggleFrameKey.self) { $0 = nil }
             .offset(x: shown.minX - (1 - progress) * size.width, y: shown.minY)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -1560,364 +1502,8 @@ struct StreamScreen: View {
             .transition(.identity)
     }
 
-    // MARK: The tour
-
-    /// The picture, as the tour counts it: the Mac's first window list, a frame size and a source
-    /// that streams. A Mac that refuses this device, or cannot capture, never gets here.
-    private var pictureReady: Bool {
-        // Not in the off-console view: nothing the tour teaches reaches the Mac then (docs/off-console-plan.md).
-        !client.macName.isEmpty && client.videoSize != .zero && client.active != .none && !client.lockView
-    }
-
-    /// The tour is on screen (not put aside under the pairing overlay).
-    private var tourOnScreen: Bool { tour != nil && !overlayShown }
-
-    /// Whether the session a piece of the tour's delayed work began in (`client.connectedAt` then) is
-    /// still the one on screen. A stream screen that has gone keeps its last state, and work it left
-    /// waiting would act on it (a DEBUG stand-in pressed a card's Next after its session ended), and
-    /// now write the next session's `client.tourSession`.
+    /// Whether the session that delayed work began in (`client.connectedAt` then) is still the one on screen.
     private func sameSession(_ mark: Date?) -> Bool { client.connected && client.connectedAt == mark }
-    /// The card on screen, if any.
-    private var tourCard: TourTopic? { tourOnScreen ? tour?.at : nil }
-
-    private var tourVoiceOver: Bool {
-        #if DEBUG
-        if TourDebug.current.voiceOver { return true }
-        #endif
-        return voiceOverEnabled
-    }
-
-    /// What is open at the decision, if anything (the rule's `busy`), in the console's words.
-    private var tourBusy: String? {
-        if drawerOpen { return "the Apps list was open" }
-        if settingsOpen { return "Settings was open" }
-        if windowMenu != nil { return "a window's lights were open" }
-        if scaleOpen { return "the Aa ruler was open" }
-        // The person's own keyboard: a hardware keyboard's hold is not theirs, so a person with a
-        // keyboard attached still gets the tour (HardwareKeyboardPolicy).
-        if keyboardShown { return "the keyboard was up" }
-        if overlayShown { return "the pairing overlay was open" }
-        // Full screen: the tour points at the controls, which the person has just put away.
-        if chrome != .shown { return "the controls were hidden" }
-        // UIKit's word, not the scene phase: in a headless simulator the environment's scenePhase
-        // stays inactive for an app that is active and on screen.
-        if UIApplication.shared.applicationState != .active { return "the app was not active" }
-        return nil
-    }
-
-    /// `keysOnItsSide`: the iPhone Duo open, whose keys and trackpad come with the device on its side.
-    /// `thumbnails`: false for a phone with Larger Picture. `features`: `tourFeatures`.
-    private func tourCopy(_ run: TourRun, _ layout: TourLayout, keysOnItsSide: Bool = false, thumbnails: Bool = true,
-                          features: TourFeatures) -> TourCopy {
-        TourPolicy.copy(run.at, layout, mac: client.macName, device: StreamClient.deviceWord,
-                        voiceOver: tourVoiceOver, firstOfRun: run.firstOfRun, keysOnItsSide: keysOnItsSide,
-                        thumbnails: thumbnails, features: features)
-    }
-
-    /// What the tour's words depend on now (TourFeatures): the Menus button on screen (its target
-    /// reported), this device's Hold, Then Drag (TouchHold, PR #292), the Desktop button's stops and
-    /// whether the last is the Virtual Desktop (the window list's), the Mac's Virtual Desktop setting and
-    /// its Open Apps on the Virtual Desktop as Settings shows them (nil from a Mac without them), whether
-    /// Full Screen can hide the controls here (Sill's window covers the screen), on an iPhone its Arrow
-    /// Keys and Hide Thumbnails While Typing, this device's Touch Mode and Hold to Lock Modifiers, whether
-    /// Settings offers App Icon, and whether this session may send files. The window list comes before the picture and kind 16 right after it, so a card sees them;
-    /// a late change redraws its rows.
-    private var tourFeatures: TourFeatures {
-        let phone = DuoLayout.phoneArrangement
-        let defaults = UserDefaults.standard
-        let stops = client.hostDesktopDisplays ?? 1
-        return TourFeatures(menus: tourTargets[.menus] != nil,
-                            holdThenDrag: StreamClient.holdThenDragOn,
-                            desktopStops: max(1, stops),
-                            virtualDesktopStop: stops > 1 && client.hostDesktopVirtual != nil,
-                            virtualDesktop: client.settings.displayed?.virtualDesktop,
-                            fullScreen: coversScreen,
-                            arrowKeys: PhoneKeyRow.offered(phoneArrangement: phone)
-                                ? (defaults.object(forKey: PhoneKeyRow.arrowKeysKey) == nil ? PhoneKeyRow.arrowKeysDefault
-                                                                                            : defaults.bool(forKey: PhoneKeyRow.arrowKeysKey))
-                                : nil,
-                            hideThumbnails: PhoneKeyboardLift.offered(phoneArrangement: phone)
-                                ? (defaults.object(forKey: PhoneKeyboardLift.switchKey) == nil ? PhoneKeyboardLift.defaultOn
-                                                                                               : defaults.bool(forKey: PhoneKeyboardLift.switchKey))
-                                : nil,
-                            // Touch Mode (#178): Trackpad gives the picture its own card; none on a Mac (TouchMode.offered).
-                            trackpadMode: TouchMode.offered(isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac)
-                                ? TouchMode.stored(touchModeRaw) == .trackpad : nil,
-                            holdToLock: holdToLock,
-                            appIcon: AppIconPicker.offered,
-                            virtualDesktopApps: client.settings.displayed?.virtualDesktopApps,
-                            files: client.filesOffering == .yes || client.filesOffering == .busy)
-    }
-
-    #if DEBUG
-    /// "tour: card bar (Windows and Desktop): 3 rows; Menus button, hold then drag, 3 Desktop stops, the last the
-    /// Virtual Desktop, Virtual Desktop on, Full Screen, no Arrow Keys, no Hide Thumbnails, no Trackpad mode, no Hold
-    /// to Lock, App Icon, Virtual Desktop apps on, no files".
-    static func tourRowsLine(_ run: TourRun, _ copy: TourCopy, _ f: TourFeatures) -> String {
-        func has(_ on: Bool, _ name: String) -> String { on ? name : "no " + name }
-        func offered(_ on: Bool?, _ name: String) -> String { on.map { has($0, name) } ?? name + " not offered" }
-        let what = [has(f.menus, "Menus button"), has(f.holdThenDrag, "hold then drag"),
-                    "\(f.desktopStops) Desktop stop\(f.desktopStops == 1 ? "" : "s")" + (f.virtualDesktopStop ? ", the last the Virtual Desktop" : ""),
-                    f.virtualDesktop.map { "Virtual Desktop " + ($0 ? "on" : "off") } ?? "no Virtual Desktop setting",
-                    has(f.fullScreen, "Full Screen"), offered(f.arrowKeys, "Arrow Keys"), offered(f.hideThumbnails, "Hide Thumbnails"),
-                    offered(f.trackpadMode, "Trackpad mode"), has(f.holdToLock, "Hold to Lock"), has(f.appIcon, "App Icon"),
-                    f.virtualDesktopApps.map { "Virtual Desktop apps " + ($0 ? "on" : "off") } ?? "no Virtual Desktop apps setting",
-                    has(f.files, "files")]
-        return "tour: card \(run.at.rawValue) (\(copy.title)): \(copy.rows.count) rows; " + what.joined(separator: ", ")
-    }
-    #endif
-
-    private func tourLog(_ line: @autoclosure () -> String) {
-        #if DEBUG
-        print("tour: " + line())
-        #endif
-    }
-
-    /// The first picture: once per session. Its decision comes a beat later.
-    private func pictureCame() {
-        guard pictureAt == nil else { return }
-        pictureAt = ProcessInfo.processInfo.systemUptime
-        #if DEBUG
-        let debug = TourDebug.current
-        let mark = client.connectedAt
-        if let step = debug.start {
-            // A turn later, once the screen has said which layout it is.
-            Task { @MainActor in
-                guard sameSession(mark) else { return }
-                startTour(TourPolicy.replay(tourLayout ?? .landscape, voiceOver: tourVoiceOver, from: step))
-            }
-        }
-        if let s = debug.activityAt, !TourDebug.touchedOnce {
-            TourDebug.touchedOnce = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(s))
-                guard sameSession(mark) else { return }
-                touches.lastTouchAt = ProcessInfo.processInfo.systemUptime
-                tourLog("a stand-in touch \(s) s after the picture")
-                considerTour()
-            }
-        }
-        if let s = debug.takeTourAt {
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(s))
-                guard sameSession(mark) else { return }
-                tourLog("a stand-in for Settings, then Take the Tour")
-                openSettings()
-                try? await Task.sleep(for: .seconds(1))
-                guard sameSession(mark) else { return }
-                takeTour()
-            }
-        }
-        #endif
-        considerTour()
-    }
-
-    /// Portrait or landscape changed (a rotation, a resize, the Duo folding), or the screen came.
-    /// A turn after the picture's decision gets one of its own; a run on screen follows the layout.
-    private func layoutChanged(to layout: TourLayout) {
-        let changed = tourLayout != nil && layout != tourLayout
-        tourLayout = layout
-        if changed {
-            layoutAt = ProcessInfo.processInfo.systemUptime
-            carryTour(reason: "a turn")
-        }
-        considerTour()
-    }
-
-    /// The run on screen as the layout (or VoiceOver) now has it; it ends, nothing more saved,
-    /// when nothing of it is left here.
-    private func carryTour(reason: String) {
-        guard let run = tour, let layout = tourLayout else { return }
-        guard let carried = TourPolicy.carry(run, to: layout, voiceOver: tourVoiceOver, memory: tourStore.memory) else {
-            tourLog("ended by \(reason): nothing of it here (\(layout.rawValue))")
-            endTour()
-            return
-        }
-        // Shown in this layout now: a later turn back into it offers nothing again this session.
-        client.tourSession.offered.insert(layout)
-        guard carried != run else { return }
-        tourLog("carried to \(carried.at.rawValue) (\(carried.index + 1) of \(carried.count), \(layout.rawValue))")
-        tour = carried
-    }
-
-    /// The automatic tour's rule (TourPolicy.automatic), asked at the picture, at a layout change
-    /// and when a wait runs out. One decision per session and layout.
-    private func considerTour() {
-        tourWait?.cancel()
-        tourWait = nil
-        guard tour == nil, let layout = tourLayout else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        // A touch anywhere, input sent to the Mac, or a control used by any means. VoiceOver's
-        // swipes that only move its focus are reading, as a look around the screen is, and are not
-        // counted; VoiceOver also moves its focus by itself as a screen or a layout comes.
-        let activity = [touches.lastTouchAt, client.lastInputAt, client.lastActionAt].compactMap { $0 }.max()
-        let session = client.tourSession
-        let moment = TourMoment(now: now, pictureAt: pictureAt, layoutAt: layoutAt, decided: session.decided,
-                                lastActivityAt: activity, touchesDown: touches.down, busy: tourBusy != nil,
-                                offered: session.offered.contains(layout), voiceOver: tourVoiceOver,
-                                enabled: tourStore.automatic)
-        switch TourPolicy.automatic(moment, layout, tourStore.memory) {
-        case .wait(let until):
-            guard let until else { return }
-            #if DEBUG
-            if tourWaitLogged != until {
-                tourWaitLogged = until
-                let owed = TourPolicy.owed(layout, voiceOver: tourVoiceOver, tourStore.memory)
-                tourLog("owed here: \(Self.names(owed.map(\.rawValue))) (\(layout.rawValue); seen: \(Self.names(tourStore.memory.names)))")
-                tourLog("waiting until 1.0 s after the \(session.decided && layoutAt > (pictureAt ?? 0) ? "turn" : "picture")")
-            }
-            #endif
-            let mark = client.connectedAt
-            tourWait = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(max(0.01, until - ProcessInfo.processInfo.systemUptime)))
-                if !Task.isCancelled, sameSession(mark) { considerTour() }
-            }
-        case .pass(let reason):
-            // A pass before the picture (the tour off) or once decided changes nothing.
-            guard pictureAt != nil, moment.enabled, !moment.offered else { return }
-            let since = session.decided && layoutAt > (pictureAt ?? 0) ? "the turn" : "the picture"
-            client.tourSession.offered.insert(layout)
-            client.tourSession.decided = true
-            switch reason {
-            case .nothingOwed:
-                tourLog("nothing owed here (\(layout.rawValue); seen: \(Self.names(tourStore.memory.names))\(tourStore.memory.skipped ? "; skipped" : ""))")
-            case .used:
-                tourLog("not this session: used within a second of \(since)")
-            case .busy:
-                tourLog("not this session: \(touches.down > 0 ? "a touch was down" : tourBusy ?? "something was open")")
-            }
-        case .show(let steps):
-            startTour(TourPolicy.run(owed: steps))
-        }
-    }
-
-    private static func names(_ list: [String]) -> String {
-        list.isEmpty ? "none" : list.joined(separator: ", ")
-    }
-
-    /// Starts a run: what could be open goes away (as for the pairing overlay), the keyboard goes
-    /// down, and so hardware keys stop reaching the Mac. `keyboardAfter` is whether it comes back at
-    /// the end (Take the Tour: whether it was up before Settings opened).
-    private func startTour(_ run: TourRun?, keyboardAfter: Bool? = nil) {
-        guard let run else { return }
-        tourWait?.cancel()
-        tourWait = nil
-        if let layout = tourLayout { client.tourSession.offered.insert(layout) }
-        client.tourSession.decided = true
-        client.tourSession.running = true
-        let keyboard = keyboardAfter ?? keyboardShown
-        putAwayForOverlay()
-        tourKeyboardAfter = keyboard
-        withAnimation(.easeOut(duration: 0.25)) { tour = run }
-    }
-
-    /// Next, or Done on the last card: the step is saved as passed.
-    private func tourNext() {
-        guard let run = tour else { return }
-        tourStore.save(TourPolicy.passed(run.at, tourStore.memory))
-        tourLog("passed \(run.at.rawValue)")
-        if let next = TourPolicy.next(run) {
-            let motion: Animation = reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0.1)
-            withAnimation(motion) { tour = next }
-        } else {
-            tourLog("done (saved: \(Self.names(tourStore.memory.names))\(tourStore.writes ? "" : "; this run only"))")
-            endTour()
-        }
-    }
-
-    /// Skip (Esc, VoiceOver's escape gesture): the automatic tour is off for good on this device;
-    /// in Take the Tour it only closes the run (TourPolicy.skip).
-    private func tourSkip() {
-        guard let run = tour else { return }
-        let memory = TourPolicy.skip(run, tourStore.memory)
-        if memory != tourStore.memory { tourStore.save(memory) }
-        tourLog(run.replay ? "closed (Take the Tour; nothing more saved)" : "skipped (saved\(tourStore.writes ? "" : "; this run only"))")
-        endTour()
-    }
-
-    /// The run ends: Done, Skip, or a turn with nothing of it left. Put aside under the pairing
-    /// overlay (an outside link), it ends there too, and the keyboard stays down under that
-    /// overlay, as the overlay leaves it at its own close.
-    private func endTour() {
-        let onScreen = tourOnScreen
-        withAnimation(.easeOut(duration: 0.2)) { tour = nil }
-        client.tourSession.running = false
-        if tourKeyboardAfter && !overlayShown { overlay.setKeyboard(shown: true) }
-        tourKeyboardAfter = false
-        // VoiceOver reads the stream screen afresh (not from under the pairing overlay).
-        if onScreen { AccessibilityNotification.ScreenChanged().post() }
-    }
-
-    /// Settings › Take the Tour: the pane closes without putting the keyboard back (the tour does,
-    /// at its end, if it was up before the pane opened), then, once it has gone, every step of the
-    /// layout on screen.
-    private func takeTour() {
-        let keyboard = keyboardBeforeSettings
-        closeSettings(.tour)
-        tourLog("Take the Tour")
-        afterSettings(.tour) {
-            startTour(TourPolicy.replay(tourLayout ?? .landscape, voiceOver: tourVoiceOver), keyboardAfter: keyboard)
-        }
-    }
-
-    /// Settings › What's New: as Take the Tour, its one card.
-    private func showWhatsNew() {
-        let keyboard = keyboardBeforeSettings
-        closeSettings(.tour)
-        tourLog("What’s New")
-        afterSettings(.tour) {
-            startTour(TourPolicy.whatsNewRun, keyboardAfter: keyboard)
-        }
-    }
-
-    /// What's New's Open Settings: its card is passed, as by Done, and Settings opens, the keyboard put back
-    /// at its Done when it was up before the tour.
-    private func tourOpenSettings() {
-        guard let run = tour else { return }
-        tourStore.save(TourPolicy.passed(run.at, tourStore.memory))
-        tourLog("passed \(run.at.rawValue); Open Settings")
-        let keyboard = tourKeyboardAfter
-        tourKeyboardAfter = false
-        endTour()
-        openSettings()
-        keyboardBeforeSettings = keyboard
-    }
-
-    /// A card came on screen (the tour's first, the next, or the same one back from under the
-    /// pairing overlay), or the tour went or was put aside under that overlay.
-    private func tourCardChanged(_ card: TourTopic?) {
-        // Nothing reaches the Mac as input while a card shows (StreamClient.inputPaused).
-        client.inputPaused = card != nil
-        guard let run = tour else { return }
-        if card != nil {
-            let since = pictureAt.map { String(format: ", %.2f s after the picture", ProcessInfo.processInfo.systemUptime - $0) } ?? ""
-            tourLog("showing \(run.at.rawValue) (\(run.index + 1) of \(run.count))\(since)")
-            tourPressLater(run)
-        } else {
-            tourLog("put aside for the pairing overlay, at \(run.at.rawValue)")
-        }
-    }
-
-    /// DEBUG `-SillTourPress`: presses a card's Next (or Skip, once) a while after it appears.
-    private func tourPressLater(_ run: TourRun) {
-        #if DEBUG
-        guard let press = TourDebug.current.press else { return }
-        let seconds: Double
-        let skip: Bool
-        switch press {
-        case .next(let s): seconds = s; skip = false
-        case .skip(let s): seconds = s; skip = !tourSkipPressed
-        }
-        if skip { tourSkipPressed = true }
-        let mark = client.connectedAt
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard sameSession(mark), tour?.at == run.at, tourOnScreen else { return }
-            tourLog("a stand-in presses \(skip ? "Skip" : run.isLast ? "Done" : "Next")")
-            if skip { tourSkip() } else { tourNext() }
-        }
-        #endif
-    }
 
     /// Settings comes up from the bottom edge and goes back down, as a whole-screen page does
     /// (SettingsPane.openSeconds, closeSeconds); a plain fade under Reduce Motion.
@@ -2039,8 +1625,6 @@ struct StreamScreen: View {
             .background(hidden ? Color.black : Palette.panel)
             // A locked Mac: its cover over the picture (LockedMac), under the link's line.
             .overlay { LockedMacShade(client: client) }
-            // A recording's count and light (#284), over the cover too: it records what the Mac sends.
-            .overlay { RecordingLight(client: client, linkLineShown: streamLine != nil) }
             .overlay(alignment: .top) { LinkLineView(text: streamLine, lines: streamLineLines) }
             // Full screen: the picture as one element for VoiceOver, Switch Control and Voice Control.
             .overlay { HiddenPictureElement(hidden: hidden, mac: client.macName.isEmpty ? "The Mac" : client.macName,
@@ -2049,7 +1633,7 @@ struct StreamScreen: View {
             .overlay(streamShape(hidden).strokeBorder(Color.white.opacity(hidden ? 0 : 0.09), lineWidth: 1))
             // The panel itself, inside the padding: the size the host fits the Mac window to.
             .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { panelSize = $0 })
-            .tourTarget(.stream)
+            .streamPanelFrame()
             // 8 pt all round; full screen, the room (the panel's frame is the room, in this area's space).
             .padding(hidden ? EdgeInsets(top: room.minY, leading: room.minX, bottom: max(0, screen.height - room.maxY),
                                          trailing: max(0, screen.width - room.maxX))
@@ -2265,7 +1849,6 @@ private struct TopBar: View {
                 .opacity(scaleOpen ? 0.2 : 1)      // the ruler is centred on Aa and reaches over the strip's end
                 .allowsHitTesting(!scaleOpen)
                 .frame(width: stripWidth)
-                .tourTarget(.strip, inset: WindowStrip.tourBand(pad: metrics.thumbPad))
             // The book pose: the fold's band, and nothing on it, between the strip and the buttons.
             if stripWidth != nil { Spacer(minLength: 0) }
 
@@ -2304,7 +1887,6 @@ private struct TopBar: View {
                 .desktopStops(desktop, inset: metrics.buttonHeight >= 60 ? 5 : 3.5)
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
-                .tourTarget(.desktop)
 
             // Leave's old slot: Disconnect is the Settings panel's pinned last row now.
             button(open: settingsOpen, symbol: "gearshape", label: "Settings",
@@ -2312,7 +1894,6 @@ private struct TopBar: View {
                    action: { setSettings(!settingsOpen, true) })
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
-                .tourTarget(.settings)
         }
         .animation(.easeOut(duration: 0.16), value: scaleOpen)
         .animation(.easeOut(duration: 0.18), value: client.menus.hasMenus)
@@ -2669,11 +2250,6 @@ struct WindowStrip: View {
         print(ThumbnailHold.consoleLine(hold))
     }
     #endif
-    /// What the tour lights of the strip: its thumbnails' band (the strip is as tall as its bar),
-    /// with the active halo's 5 pt above and the app badge's 6 pt below.
-    static func tourBand(pad: CGFloat) -> EdgeInsets {
-        EdgeInsets(top: max(0, pad - 5), leading: 0, bottom: max(0, pad - 6), trailing: 0)
-    }
     @State private var lifted: UInt32? = nil
     @State private var liftOffset: CGFloat = 0
     @State private var liftStartIndex = 0

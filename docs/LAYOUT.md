@@ -1018,7 +1018,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   a return, a move, locked already, another user, no display, no lock call, a quit,
   a crash, a pairing connection, a refused device, its display left on, only after a
   device away from home, and (2026-12-08) Wait before locking at 5 s with no wait hook:
-  a leave locked 5 s after, a drop's 30 s with a device back inside it, the default. `Scripts/recording-check/` (docs/recording-plan.md, gate G3): the recording rig,
+  a leave locked 5 s after, a drop's 30 s with a device back inside it, the default. `Scripts/recording-check/` (docs/recording-plan.md, gate G3; broken on `desktop-only` since Stage 1, which deleted the recorder and its rules): the recording rig,
   the device's recorder without a device. `build.sh` makes `recordcheck` (recordcheck.swift with
   StreamProtocol, SillAudio's AudioDecoder, KeyframeRecovery, the three rules and StreamRecorder as one
   module; refused if it links a VTCompressionSession symbol) and `moviecheck` (AVFoundation reading
@@ -1268,12 +1268,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   holds the device's own auto-lock off: while a window the person can see streams,
   until 10 minutes after the person last used it, and what counts as the person's
   use, a transfer of files' progress among it; pure, `Tests/checks/device-idle`; pbxproj AE30/FE30; StreamScreen's
-  `DeviceIdleTimer` carries it out, PR #230), `PictureInPicturePolicy` (Picture in Picture,
-  #291: when a window's picture is offered and which window, what counts as watched, heard and
-  running while it shows, the pause, what ends it, the session's end when it ends with Sill in the
-  background (#379), the Lifecycle; pure,
-  `Tests/checks/picture-in-picture`; pbxproj A291/F291) and `PictureInPicture` (AVKit's
-  controller on the display layer, its delegates, `PictureInPictureHub`; A29A/F29A),
+  `DeviceIdleTimer` carries it out, PR #230; Picture in Picture, #291, was cut on `desktop-only`),
   `PinchRouting` (who a two-finger pinch belongs to, PR #261 and its review: the picture's
   zoom, the Mac's own pinch or nobody's, from fingers on the picture, a trackpad of Sill's
   own or one connected to an iPad; the Settings panel's Pinch, Zoom Picture or Zoom on
@@ -1397,12 +1392,12 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   footer), so a fit that changes never builds the card anew (its fields, the
   camera); in the footer, at its trailing edge on a line it already has wherever
   it fits there, this app's version (`VersionLine`; docs/version-label-plan.md);
-  + DEBUG harness, and `InputScript`, `-SillInputScript`'s steps),
+  + DEBUG `InputScript`, `-SillInputScript`'s steps; the layout harness and MockCatalog were cut on `desktop-only`),
   `SillLinks`
   (the site's addresses, written once; getsill.app is live since 2026-09-25;
   and the App Store address for a Mac's update notice, the App Store Connect
   record's since PR #27),
-  `MockCatalog` (harness data and the settings cases; the Virtual Desktop's `vdesk…`, `vdeskappsoff`), `HostSettingsLedger`
+  `HostSettingsLedger`
   (the Mac's settings with this device's unanswered picks, nine fields, the Virtual Desktop's and Open Apps on the Virtual
   Desktop's only on a session the Mac says is paired, rule 11; `opensAppsOnVirtualDesktop`, whether the Apps list opens an app
   on the Mac's Virtual Desktop now; pure logic, checked with swiftc), `HostSettingsPanel` (Settings, a whole-screen pane over the
@@ -1559,29 +1554,9 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   Fingers While Drawing is on; `settings`, the four switches); a palm's
   taps, long presses, scrolls and gestures are dropped on both surfaces (never
   the trackpad's press-and-hold drag, whose button must come up).
-  `SessionLink` counts kind 45 as input, as the Mac does. The
-  first-run tour: `TourPolicy` (the basics' steps and targets per layout, the
-  halves, a phone's rows and sideways, and What's New, one card owed apart from
-  them, `whatsNewRun`, `whatsNewRows`, `whatsNewRelease`; when it shows by
-  itself, what it remembers and the tour's version (`version`, 3 since 0.7;
-  `basicsSince`, 2; `upgraded`: 0.6's memory keeps its basics and owes What's
-  New, an older one or none shows the basics once more), what a session decided
-  and the reconnect's, a rotation mid-run, the crease, where the card goes,
-  every word, with `TourFeatures`, what this Mac and this device have, the
-  switches' names taken from TouchHold, PhoneKeyRow, PhoneKeyboardLift,
-  FullScreenPolicy, TouchMode and AppIconChoice, Trackpad mode's picture card
-  (`trackpadCardTitle`) and What's New's six for 0.7 (tour-pass); pure,
-  Foundation and CoreGraphics, `Tests/checks/tour`) and
-  `TourOverlay` (the dim with the lit cutout and its ring, the card placed by a
-  Layout, What's New's Open Settings where Skip would be, the targets'
-  preference in the stream screen's named space `sill.screen`, `TourStore` for
-  `Sill.tourSeen`, `Sill.tourSkipped` and `Sill.tourVersion` (the upgrade, in
-  Release and under `-SillTourState saved` only), `TouchWatcher`, a recognizer
-  on the window that counts every touch and takes none, and DEBUG `TourDebug`);
-  StreamScreen runs it (targets, the rule's inputs, `tourFeatures`, the layer
-  above the layouts and under the pairing overlay, Take the Tour and What's New
-  from Settings' tour group), the bars report the Desktop button as the target
-  `desktop`, and MacMenuButton reports the Menus button as the target `menus`. The
+  `SessionLink` counts kind 45 as input, as the Mac does. The first-run tour (TourPolicy, TourOverlay) was cut
+  on `desktop-only`; StreamScreen keeps the named space `sill.screen` (`ScreenSpace`) and reports the stream
+  panel's frame (`StreamPanelKey`, `streamPanelFrame()`) for the chips. The
   connect screen's tiles and groups (issue #116, PR #117): `ConnectionList`
   (rows or tiles, `Sill.connectionStyle`, tiles by default since 2026-10-27
   (`defaultStyle`; a stored choice always wins); when a session's
@@ -1617,43 +1592,11 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   (AA01 and AA02 were the decoder's and the playout's). The Settings panel (`HostSettingsPanel`)
   holds the sound's two switches: the Mac's group's Send Audio (for every device, with a "Beta"
   tag) and Mute right under it; no bar has a Sound button (Noah, 2026-10-27).
-  Recording the stream (#284, docs/recording-plan.md; addhumal's #303 began it): `StreamRecorder`
-  (pbxproj AE90/FE90, #303's) records the stream as it came, never re-encoded, into a movie per
-  picture size in Documents/Sill Recordings, which Files shows as On My iPad › Sill › Sill Recordings
-  (both Info.plists' `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace`): taps on `sill.net`
-  before the display (the pre-roll from "1", then every frame, parameter set and sound message, at most
-  32 MB of frames queued), its own queue `sill.recorder` carrying out `RecordingTimeline`'s actions
-  (AVAssetWriter, its own samples with deltas marked not sync, the Mac's sound through its own
-  AudioDecoder to AAC at 160 kbps, fragments every 4 s, each picture held until the next gives its duration and the
-  last until the part's end at the stop's time, the
-  writer's status, the light's numbers and space once a second); AVFoundation, CoreMedia and
-  AudioToolbox only, its folder, protection and free space from its caller, so the rig compiles it on
-  the Mac. `StreamClient+Recording` (A287/F287): Start (space first), the count, the keyframe ask at
-  "1" kept a second from every other kind 44 on the connection (`sendKeyframeRequest`,
-  `lastKeyframeAskAt`) or the picture recovery's awaited, the light, "Starting…"'s asks and give-up,
-  every ending (Stop, Cancel, the session's end in `tearDown`, the app or this window's scene to the
-  background, the device's lock, space, the writer), the finish in a background task, the note
-  (`recordingNote`, its own), `RecordingStatus` for the views, `recordingHoldsAwake` for
-  DeviceIdleTimer; StreamClient's `handle` and `receiveAudio` hand each message to `recordingTap`, the
-  kept keyframe carries its stamp and arrival, and `hostRecordings` is the Mac's
-  `WindowList.recordings`; ClientStatsReporter sends `recording` from the light until the movie is
-  closed. `RecordingLight` (A288/F288): the count and the light over both stream screens (Full Screen
-  too), `RecordingNoteView` in the clipboard chip's corner and on the connect screen. The Settings
-  panel: Start Recording (Cancel, Stop), Record Sound (`Sill.recordSound`, #303's key, on) and the
-  footnote as This iPad's first rows, and Stop pinned under the header while it records (into the
-  whole-screen pane's device part and header when draft #393 lands). DEBUG: `-SillRecording`,
-  `-SillRecordingNote`, `-SillRecordingSpace`, `-SillRecordFor S`, `-SillSettingsScroll recording`.
-  The recording's rules, pure (Foundation only) and checked together by `Tests/checks/recording`
-  with mutants: `RecordingPolicy` (what is offered, the count and the keyframe ask, where the movie
-  starts and the pre-roll, the picture's chain, parts and names, what ends it, space, the light, what
-  the Mac is told, and every sentence in `Copy`; A284/F284), `RecordingClock` (the movie's timeline
-  from the Mac's stamps: the floor, the anchor, the Mac clock's steps, the stop) with
-  `RecordingTimeline` (the recorder's order of things: parts, the chain, the clock and the sound
-  together, as actions StreamRecorder carries out; A285/F285) and `RecordedSound` (the movie's sound
-  track from the Mac's packets: segments, joins, gaps, overlaps, silence; A286/F286).
+  Recording the stream (#284: StreamRecorder, StreamClient+Recording, RecordingLight, RecordingPolicy,
+  RecordingClock, RecordedSound and `Tests/checks/recording`) was cut on `desktop-only`.
   `SillDocuments` is the one owner of Documents, which Files shows (Sill Recordings,
   `completeUnlessOpen`; the files work adds its folder there): no other file of the app names the
-  Documents directory, and `Tests/checks/recording` fails if one does (A289/F289).
+  Documents directory (`Tests/checks/recording`, which enforced it, was cut on `desktop-only`; A289/F289).
   `Info-Debug.plist` is the Debug configuration's Info.plist: Info.plist's
   keys, with `_silltest._tcp` beside `_sill._tcp` for the harness's
   `-SillServiceType` (Release declares `_sill._tcp` alone).
@@ -1821,7 +1764,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   a key: `13:down,wait:2,13:up`), `run.sh UDID point SCRIPT`;
   only a booted simulator of your own, by UDID (its README has what it showed:
   after its keys UIKit there counts a hardware keyboard for good).
-- `Scripts/harness-photos/` — the DEBUG harness photographed on the agents' shared simulators,
+- `Scripts/harness-photos/` — (broken on `desktop-only`: Stage 1 cut the layout harness it photographs) the DEBUG harness photographed on the agents' shared simulators,
   never one an agent makes for itself: `Scripts/agent-simulators.sh create` makes them once ("Sill
   agents Duo", iPhone Duo on iOS 27.1, and "Sill agents iPad", iPad Pro 13-inch (M5) on iOS 27.0,
   whose 27.1 runtimes take only the Duo) and `list` shows their state and size;

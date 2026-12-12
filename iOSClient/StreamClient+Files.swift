@@ -244,7 +244,7 @@ extension StreamClient {
 
     /// While a transfer runs, Sill leaving the screen keeps it going for the time iOS gives a background
     /// task (about 30 s); when that ends, the transfer stops `background`, and the chip says so when Sill
-    /// comes back. With Picture in Picture showing, Sill runs and the transfer goes on. Either direction's.
+    /// comes back. Either direction's.
     private func beginFilesBackgroundTask() {
         guard filesBackgroundTask == .invalid else { return }
         filesBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Sill files") { [weak self] in

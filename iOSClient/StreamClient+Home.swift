@@ -725,13 +725,7 @@ extension StreamClient {
 
     /// This session runs at home over TLS: Pair This iPad… pairs at its own door, whatever the
     /// Mac's Remote Access says (the Settings panel's Away from home, DiscoveryPolicy.awayFromHome).
-    /// DEBUG: the harness's settings cases say so instead (`mockHomeTLS`).
-    var sessionAtHomeOverTLS: Bool {
-        #if DEBUG
-        if let mock = mockHomeTLS { return mock }
-        #endif
-        return sessionPairingTarget != nil
-    }
+    var sessionAtHomeOverTLS: Bool { sessionPairingTarget != nil }
 
     /// Pair This iPad…'s ask over a session at home that speaks TLS (§7.5): kind 19 "ask" on a
     /// `sill-pair/1` connection to the session's own endpoint, pinned to the key the session saw,
