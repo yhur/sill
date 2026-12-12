@@ -111,7 +111,10 @@ same(HostConfig.DarkenWait.allCases.map(\.rawValue), [5, 30], "Settings' two wai
 same(HostConfig.DarkenWait.long.seconds, D.lockGrace, "the long one is the lock's own wait")
 same(HostConfig.standard.darkenWait, .short, "5 s by default (Noah, 2026-11-24: 30 s was too long)")
 same(HostConfig.app.darkenWait, .short, "in Sill.app too")
-check(HostConfig.standard.darkenHidesPointer && HostConfig.app.darkenHidesPointer, "the pointer hidden by default (Noah, 2026-11-24)")
+// This fork's Sill.app shows it (HostConfig.app, Blank Mac screen: macOS hides it on the Virtual Desktop too, and the picture
+// draws it); the CLI's `standard` as upstream's.
+check(HostConfig.standard.darkenHidesPointer && !HostConfig.app.darkenHidesPointer,
+      "the pointer hidden by default (Noah, 2026-11-24); shown in this fork's Sill.app (Blank Mac screen)")
 do {
     let d = D.State(scope: .away, keysLock: true, lockAfterSession: false)
     check(d.wait == S && d.hidesPointer && d.lockGrace == D.lockGrace && !d.pointerHidden,

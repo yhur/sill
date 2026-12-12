@@ -334,7 +334,7 @@ package struct HostConfig: Equatable, Sendable {
                                              virtualDesktopWait: .short,
                                              lockWait: .long)
 
-    /// Sill.app's defaults: `standard` with the virtual display on (Noah, 2026-10-27: "have Virtual
+    /// Sill.app's defaults: `standard` with the virtual display on, and this fork's Blank Mac screen (below) (Noah, 2026-10-27: "have Virtual
     /// Desktop on by default. Of course, if a user changes a setting remember their choice for future
     /// sessions as you do now"). HostSettings registers these, so a key the Mac's user or a device ever
     /// set (`virtualDisplay` in me.saffer.sill.mac) always wins, and only an install that never set it
@@ -345,6 +345,17 @@ package struct HostConfig: Equatable, Sendable {
         // Send Audio on too (Noah, 2026-10-27: "Send Audio should be on by default"): a fresh Sill.app
         // sends the Mac's sound to its devices; the CLI's `--audio` still opts in. A saved key wins.
         c.sendAudio = true
+        // This fork's Blank Mac screen (BlankMacScreen; docs/steps/2026-12-13-desktop-only.md, "Blank Mac screen";
+        // Yoonseok, 2026-12-13: "I would like the mac screen go blank, and the resolution change & match to what iphone
+        // has or the external display has if attached"): the Virtual Desktop on, at the device's size, and this Mac's
+        // screens dark while any device is connected. A key or click on the dark Mac passes to its apps rather than
+        // locking it (blank, not a privacy lock), and the pointer stays shown: macOS hides it on every display at once,
+        // the Virtual Desktop's too, and the pointer drawn into the picture (`cursorInPicture`) would vanish. Each a
+        // switch in Settings as upstream's; a saved key wins.
+        c.virtualDesktop = true
+        c.darkenScreen = .any
+        c.darkenKeysLock = false
+        c.darkenHidesPointer = false
         return c
     }()
 

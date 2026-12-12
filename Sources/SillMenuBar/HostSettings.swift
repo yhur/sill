@@ -228,16 +228,18 @@ final class HostSettings {
             // before, like the CLI. Seconds, as saved: a value that is neither reads as 30. A key no Sill for Mac saved
             // before, so every Mac's lock waits as it did until its user picks 5.
             Key.lockWait: base.lockWait.rawValue,
-            // Off, like the CLI: a Mac's screen goes dark while a device uses it only once its user says so here. Under
+            // Upstream: off, like the CLI; this fork's Sill.app: on (HostConfig.app, Blank Mac screen). Under
             // it (shown while it is on): only while a device is away from home, and a key or click locking the Mac (the
             // plan's open decisions 2 and 3).
+            // This fork (HostConfig.app, BlankMacScreen): on, whenever any device is connected, not only away from home.
             Key.darkenScreen: base.darkenScreen != .off,
-            Key.darkenOnlyAway: true,
+            Key.darkenOnlyAway: base.darkenScreen != .any,
             Key.darkenKeysLock: base.darkenKeysLock,
             // On, like the CLI (Noah on #61: a Mac with no screen gets a display of its own); a saved key wins, so a
             // Mac whose user turned it off in Settings › Virtual Display (#380's stops, a #333 monitor) keeps it off.
             Key.headlessDisplay: base.headlessDisplay,
-            // Off, like the CLI (Noah, 2026-11-11: the Virtual Desktop off by default); a saved key wins.
+            // Upstream off, like the CLI (Noah, 2026-11-11); this fork's Sill.app on (HostConfig.app, Blank Mac screen); a
+            // saved key wins.
             Key.virtualDesktop: base.virtualDesktop,
             // Its size and rate the device's (Noah, 2026-11-18), as the CLI's; a saved choice wins.
             Key.virtualDesktopSize: base.virtualDesktopSize,

@@ -1,0 +1,13 @@
+# Compiled as one module by ../module.py, each file's `import StreamProtocol` dropped, with main.swift. BlankMacScreen and
+# what it uses (DesktopDisplays, DesktopWindowLedger.isOn); VirtualDesktopApps with the ledger and WindowRestore for the
+# round trip of the windows (its `Said` stand-in Mac); HostConfig (with VirtualDesktopSize, which it names) for this fork's
+# defaults; VirtualDesktopLife for the never-main rule as the arrangement sets it aside.
+flags: -package-name sill
+Sources/StreamProtocol/*.swift
+Sources/SillHost/HostConfig.swift
+Sources/SillHost/VirtualDesktopSize.swift
+Sources/SillHost/DesktopWindowLedger.swift
+Sources/SillHost/WindowRestore.swift
+Sources/SillHost/VirtualDesktopApps.swift
+Sources/SillHost/VirtualDesktopLife.swift
+Sources/SillHost/BlankMacScreen.swift

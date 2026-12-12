@@ -200,3 +200,106 @@ both switches; neither does anything now), LockPolicy's launch, window-command a
 them), StreamProtocol untouched (kinds 3, 4, 5, 7, 15, 24, 25, 27 stay reserved), `Scripts/sillclient.py`'s
 `--menus`, `--fetch`, `--press`, `--raw7`, `--raw25` and `--raw27` (a host now drops what they send). A stock device's Menus button
 gets no answer to its kind 27 (it waits); this fork's iPhone sends none since stage 4.
+
+## Blank Mac screen (the Mac side)
+
+Yoonseok, 2026-12-13: "I would like the mac screen go blank, and the resolution change & match to what iphone has or
+the external display has if attached". Built on the Mac alone (Sources/SillHost, Sources/SillMenuBar); the iPhone is
+unchanged: it already sends the attached display's room as its viewport (ExternalPicture), and asks for the Desktop by
+itself.
+
+**Design, as built.** No new switch: Blank Mac screen is the Virtual Desktop (HostConfig.virtualDesktop) and Darken this
+Mac's screen (HostConfig.darkenScreen) together (`BlankMacScreen.on`), and this fork's Sill.app turns both on by default
+(HostConfig.app: `virtualDesktop` on at the device's size, `darkenScreen` `.any`, so every session darkens, not only one
+away from home; HostSettings registers Only while a device is away from home off to match). Two more defaults differ from
+upstream's in Sill.app only: A key or click on this Mac locks it is off (blank, not a privacy lock: a key passes to the
+app in front and shows the hint), and Hide the pointer too is off (macOS hides the pointer on every display at once, the
+Virtual Desktop's too, so the pointer drawn into the picture, `cursorInPicture`, would vanish). Each is still a switch in
+Settings › Devices and Settings › Displays, and a saved key wins (on this Mac the fork's domain, com.tosshub.sill.mac,
+had none of them saved on 2026-12-13). The CLI's `standard` is upstream's.
+- **Resolution.** Before this, the Desktop began on the main display; the Virtual Desktop was only a stop to step to. Now
+  a device's pick of the Desktop with no stop chosen starts on the Virtual Desktop's stop (`BlankMacScreen.firstStop`, in
+  the coordinator's kind 1 handling, one line "Desktop: Virtual Desktop first (Blank Mac screen), asked by ‹device›."),
+  so `ensureVirtualDesktop` makes it inside the Desktop's select at the asking device's size (VirtualDesktopSize.device:
+  the phone's screen, or the attached display's room, `Sill.externalDisplayMaxSide` long, at 2x), and it follows the
+  device in place after that as before. A stop a device stepped to (the Desktop button) is kept as before.
+- **Main display.** After a make (`makeVirtualDesktop`'s end, `lookAtBlankScreen`, `BlankMacScreen.step`), unlocked and on
+  the console: first every app window of layer 0 on a real screen (`BlankMacScreen.brings`) moves onto the Virtual
+  Desktop through Accessibility (`bringRealScreenWindows`, VirtualDesktopApps.bring: the same share of its visible area,
+  held to its size, its frame kept in `desktopHomes`), then every display is shifted by the same amount so the Virtual
+  Desktop is at 0,0 (`BlankMacScreen.origins`, `configureOrigins`: CGBeginDisplayConfiguration, CGConfigureDisplayOrigin,
+  no fade, CGCompleteDisplayConfiguration `.forAppOnly`). Moved before the shift, so the homes are in the coordinates
+  the arrangement goes back to. The menu bar, the Dock and new windows are then on the Virtual Desktop; the pointer is
+  warped to its centre if the shift left it on a real screen. One try per make (`blankTried`): a refusal is one line
+  and the Virtual Desktop stays beside the screens. Only Sill.app itself acts (`blankForReal`, DarkenPolicy.darkensForReal);
+  any other host says it would (one dry-run line) and changes nothing.
+- **The never-main rule** (VirtualDesktopLife: "never the main display beside a real screen", from 2026-11-12 build 1411's
+  night and #357's suspect, a picked window streaming black from the stage) stands aside while Sill made the Virtual
+  Desktop main itself (`Seen.mainWanted`, set from `blankArranged`): then the Virtual Desktop is kept, graced and removed
+  as any other. Why it no longer applies here: #357 was the stage's (a picked window on its own display) and the
+  accidental main display; this fork streams no window since stage 5 (no stage, no pick), and a main display Sill chose
+  is put back by Sill, and by macOS when Sill's process ends. A Virtual Desktop main by accident (macOS's choice, the
+  person's in System Settings) still goes after 2 s as before; the headless display's rules are unchanged. The check
+  `virtual-desktop` keeps every old case and adds Sill's own main (kept, its grace, locked, the lid closed and opened),
+  and its random sessions run a third of them as Blank Mac screen's (made main after each make), the never-main
+  invariant held for the rest.
+- **Blank.** The darkening as it was (PrivacyScreen, DarkenPolicy): its black windows on every real screen (rule 13 never
+  covers Sill's own displays), up at a device's connect, held after the last device leaves for its wait and then until
+  Sill's display has gone and the displays settled ("the Virtual Desktop first", rule 6). No mirroring and no brightness:
+  a mirror would freeze the picture. Why the windows keep repainting: they are on the Virtual Desktop, which no black
+  window covers (ScreenCaptureKit sends a frame only when a window repaints); a window left on a real screen (full
+  screen in its own Space, on another Space, minimized, refused by its app) is covered and does not stream, as before.
+- **The end.** Every removal of the Virtual Desktop goes through `endBlank` first: `takeVirtualDesktopAway` (its grace
+  after the last device leaves, switched off, off console, a follow that could not put it back), Quit (before the
+  windows go out), `removeHeadlessDisplay`, and `desktopDisplayLost` (macOS removed it). `endBlank` puts the main display
+  back (`BlankMacScreen.mainBack`: the one that was main if it is still a screen, else the first screen; `origins`
+  again), then waits 0.5 s in the async removal for AppKit's screens to follow, then the windows go out
+  (VirtualDesktopApps.moveAllOut: each brought one to its home exactly, any other, a window opened during the session, to
+  the main display's share), then the display is removed, then the darkening lifts. Turning darkening or the Virtual
+  Desktop off while a device streams puts the main display back at once (the windows at its removal). A crash, a kill
+  or the watchdog's quit (a hung Sill, 10 s, rule 12): macOS undoes a `.forAppOnly` configuration as the process ends,
+  the Virtual Desktop and the black windows go with the process, and macOS moves the windows that were on it to a real
+  screen itself (not to their homes: the homes are in memory only, as the ledger's).
+- **The sound** is built on a real screen (`WindowCatalog.audioDisplay`), not on the Virtual Desktop while it is main, so
+  it never rides on a display that goes before the session ends.
+
+**What changed.** Added Sources/SillHost/BlankMacScreen.swift (pure) and Tests/checks/blank-screen (README, module.txt,
+run.sh, main.swift, mutants.py). StreamCoordinator: the "Blank Mac screen" section (`lookAtBlankScreen`, `beginBlank`,
+`endBlank`, `bringRealScreenWindows`, `liveDisplays`, `configureOrigins`, `screenName`), the first stop at a pick, the calls
+at the make, the removals, Quit, the lock change and `adopt`, `mainWanted` in `virtualDesktopSeen`, the sound's display.
+VirtualDesktopLife: `Seen.mainWanted`. WindowCatalog: `audioDisplay`. HostConfig.app and HostSettings: the defaults
+above. Checks: `virtual-desktop` (cases and random sessions, its mutants' patterns and three more), `away-quality`
+(Sill.app's defaults). docs/LAYOUT.md.
+
+**Verified here.** `swift build -c release`; the pure checks (`Tests/checks/run-all.sh`: all pass once `darken`'s Sill.app pointer default and `sill-displays`' text pin of `removeHeadlessDisplay` were updated); `blank-screen`'s mutants (27 of 27). Not run: the other checks' mutants (`virtual-desktop`'s patterns were updated and three added, not run). No
+host, Sill.app, virtual display or display configuration was run on this Mac (Yoonseok was using it).
+
+**Only live, on Yoonseok's Mac with the phone** (Sill.app built from this branch, Accessibility and Screen Recording
+granted, the phone paired):
+1. Connect the phone with nothing attached: Sill.log says `Desktop: Virtual Desktop first (Blank Mac screen)`, the
+   Virtual Desktop's made line at the phone's size, then `Blank Mac screen: the Virtual Desktop is the main display now
+   (was ‹built-in›); N of M windows moved onto it.`; the MacBook's screen goes black; the phone shows the desktop with
+   the menu bar and Dock and the windows; they move and repaint.
+2. Attach the monitor to the phone: the Virtual Desktop follows to the monitor's shape (its follow line), the picture
+   fills it.
+3. Disconnect: after about 5 s `Blank Mac screen: ‹built-in› is the main display again (the Virtual Desktop goes).`,
+   the windows' line, the removal line; the MacBook's screen lights; every window back where it was.
+4. Quit Sill.app while streaming: the same, at once. Force-quit it (Activity Monitor) while streaming: the screen lights,
+   the built-in is main again, the windows are on it (not at their homes).
+5. Lock the Mac from the phone and unlock it: the arrangement stays; the black stays under the lock screen.
+
+**If the Mac's screen stays black.** The black windows are Sill's own and go with its process: quit Sill.app from its
+menu bar item (on the black screen the menu bar is on the Virtual Desktop, so use the phone, or ⌘Q with Sill in front,
+or `killall Sill` over ssh / from the phone's own picture of Terminal); with no device connected a click on the black
+lights it (rule 7), and it lifts by itself after the wait. A hung Sill quits itself after 10 s (the watchdog). After any
+end of Sill's process, macOS puts the display arrangement back (`.forAppOnly`). ⌃⌘Q locks the Mac whatever Sill does.
+To stop it for good: Settings › Devices, Darken this Mac's screen off (the Virtual Desktop then stays beside the screens
+and is not made main), or `defaults write com.tosshub.sill.mac darkenScreen -bool false`.
+
+**Risks.** CGConfigureDisplayOrigin on a CGVirtualDisplay is untested on this Mac (other apps do make virtual displays
+main); a macOS that refuses it says so in one line and the Virtual Desktop stays beside the screens. AppKit's screens
+lag CoreGraphics' a moment after a change: the end waits 0.5 s before the windows go out, Quit cannot (a window opened
+during the session may land at another share of the main display; brought windows go to their homes exactly whatever
+AppKit says). The pointer can wander onto a black real screen from the Mac's own trackpad (a device's input is held to
+the Virtual Desktop). A test host given both `--darken=any` and the Virtual Desktop now starts the Desktop on its said
+Virtual Desktop stop.

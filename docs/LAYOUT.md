@@ -380,7 +380,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   carries, `encoderNote`; TEST ONLY SILL_TEST_ENCODER; pure,
   `Tests/checks/virtual-desktop`),
   `VirtualDesktopLife` (phase 2b: when the Virtual Desktop exists, made, kept, spaced and removed,
-  the roles changing hands with the headless display, never the main display beside a real screen;
+  the roles changing hands with the headless display, never the main display beside a real screen unless Sill made it
+  main itself, `Seen.mainWanted`, this fork's Blank Mac screen;
   its grace Settings' wait, HostConfig.virtualDesktopWait (5 or 30 s, 2026-11-29), set again when it changes;
   pure; its make's line, a test host's grace and the TEST ONLY hook SILL_TEST_VIRTUAL_DESKTOP) and
   `DesktopWindowLedger` (phase 2b: the windows on it moved to the main display as it goes
@@ -394,6 +395,13 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   Desktop": its stop, its make and removal through SillDisplays, its windows, following its device in
   place (`followVirtualDesktopInPlace`, `driveInPlace`; the device it is for kept as devices come and go,
   `adoptVirtualDesktopDevice`), the roles changing hands, kind 16's `virtualDesktopState`, Quit),
+  `BlankMacScreen` (this fork, docs/steps/2026-12-13-desktop-only.md, "Blank Mac screen": the Virtual Desktop and
+  darkening together, `on`; the Desktop's first stop at a device's pick, `firstStop`; when the Virtual Desktop becomes
+  the main display and when it stops being it, `step`; the origins that put a display at 0,0 with the arrangement kept,
+  `origins`; which display is main again, `mainBack`; which windows go onto it, `brings`; the lines; pure,
+  `Tests/checks/blank-screen`; the coordinator carries it out, StreamCoordinator.swift's "Blank Mac screen":
+  `lookAtBlankScreen`, `beginBlank`, `endBlank`, `bringRealScreenWindows`, `configureOrigins` with `.forAppOnly`, and
+  WindowCatalog's `audioDisplay`, the sound on a real screen),
   `HostShutdown` (signal
   sources + atexit, installed only with the flag in the CLI, always in the app;
   `releaseForQuit` for the app's Quit; `installKeyRelease` for the CLI's

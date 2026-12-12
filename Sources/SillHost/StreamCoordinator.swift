@@ -342,6 +342,14 @@ package final class StreamCoordinator {
     // Open Apps on the Virtual Desktop itself (a device's Apps list, kind 7) is cut from this fork
     // (docs/steps/2026-12-13-desktop-only.md, "Stage 5").
     private var desktopHomes = VirtualDesktopApps.Homes()
+    // This fork's Blank Mac screen (BlankMacScreen; docs/steps/2026-12-13-desktop-only.md, "Blank Mac screen"): the display
+    // that was main when Sill made the Virtual Desktop main, and the Virtual Desktop's ID then (nil: not arranged); the
+    // Virtual Desktop it was tried for (once a make, so a refusal is not retried at every look); a test host's dry run said;
+    // and whether this host acts at all (Sill.app itself, the darkening's rule: DarkenPolicy.darkensForReal).
+    private var blankArranged: (wasMain: UInt32, virtualDesktop: UInt32)?
+    private var blankTried: UInt32?
+    private var blankDry = false
+    private let blankForReal: Bool
     /// TEST ONLY (SILL_TEST_VD_APPS on a test host whose Virtual Desktop is only said): its apps and windows, only said.
     private var testApps: VirtualDesktopApps.TestApps?
     /// The Desktop's display size in points as its capture was built (`desktopCapture`).
@@ -597,6 +605,7 @@ package final class StreamCoordinator {
                               real: PrivacyPolicy.locksForReal(synthetic: synthetic, bundled: !testHooks),
                               testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
                               status: status, gate: SessionLock.shared.gate)
+        blankForReal = DarkenPolicy.darkensForReal(synthetic: synthetic, bundled: !testHooks)
         darken = PrivacyScreen(config: config, real: DarkenPolicy.darkensForReal(synthetic: synthetic, bundled: !testHooks),
                                testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
                                status: status, gate: SessionLock.shared.gate)
@@ -1296,6 +1305,9 @@ package final class StreamCoordinator {
         if old.headlessDisplay != next.headlessDisplay { headlessSwitched(on: next.headlessDisplay) }
         // The Virtual Desktop's switch (Settings › Displays, the menu, a paired device): its stop and its display, at once.
         if old.virtualDesktop != next.virtualDesktop { virtualDesktopSwitched(on: next.virtualDesktop) }
+        // Blank Mac screen (the Virtual Desktop and darkening together): turned off, the main display back at once; on
+        // while the Virtual Desktop shows, it begins (BlankMacScreen.step).
+        if Self.blankOn(old) != blankOn { lookAtBlankScreen() }
         // How long it stays once no device shows it (Settings › Displays; the Mac's alone): the rule looks again at once, so a
         // shorter wait already over removes it now (the spacing still holds), and a longer one keeps it. A test host's own
         // grace (SILL_TEST_VD_GRACE) stays.
@@ -1754,6 +1766,13 @@ package final class StreamCoordinator {
             }
             // The Desktop asked by this device: Sill's own display, if one is made for it, is this device's size.
             if source == .desktop { desktopAsker = ObjectIdentifier(connection) }
+            // Blank Mac screen (BlankMacScreen.firstStop): with no stop chosen, the Desktop starts on the Virtual Desktop,
+            // made at this device's size before its capture is built.
+            if source == .desktop, let first = BlankMacScreen.firstStop(on: blankOn, chosen: catalog.desktopDisplayUUID,
+                                                                         virtualDesktopStop: catalog.virtualDesktopStop) {
+                catalog.chooseDesktopDisplay(first)
+                print("Desktop: \(VirtualDesktopWords.name) first (Blank Mac screen), asked by \(deviceName(connection)).")
+            }
             // The device's own request (StreamClient's window list: the Desktop at a connection's start or once the
             // Mac stopped it, and after a move what it watched), or nothing.
             await handlePick(source)
@@ -2072,6 +2091,7 @@ package final class StreamCoordinator {
         if !now.locked { saidVirtualDesktopKept = false }
         refreshVirtualDesktop()
         lookAtVirtualDesktop()
+        lookAtBlankScreen()                  // Blank Mac screen: begun at an unlock if a make came while locked
         audioFollow()                        // no sound while locked
         broadcastList()                      // the windows go now; they come back once looked at
         if now.locked {
@@ -3689,6 +3709,7 @@ package final class StreamCoordinator {
     }
 
     private func removeHeadlessDisplay(line: String = "Headless display: a display is online again; removed the virtual Desktop display.") {
+        endBlank(why: "Sill's display goes")         // Blank Mac screen: arranged before the lid closed, then headless
         let said = testHeadlessMade && headlessDisplay == nil
         displays.remove(.desktop)
         desktopLife.removed(at: CFAbsoluteTimeGetCurrent())     // a change of the Desktop's display, for the spacing
@@ -3912,7 +3933,8 @@ package final class StreamCoordinator {
         case .test:
             return .source(SyntheticAudio(queue: audio.queue), line: "Audio: a test tone (440 Hz at -30 dBFS, a click at each second).")
         case .desktop:
-            guard let display = catalog.mainDisplay else { return .failed("no display to capture from") }
+            // A real screen's, not the Virtual Desktop's while it is main (Blank Mac screen): the sound outlives it.
+            guard let display = catalog.audioDisplay else { return .failed("no display to capture from") }
             let filter: SCContentFilter
             if let own = catalog.ownApplication {
                 filter = SCContentFilter(display: display, excludingApplications: [own], exceptingWindows: [])
@@ -3983,6 +4005,8 @@ package final class StreamCoordinator {
         releaseCheck?.cancel()
         virtualDesktopCheck?.cancel()
         // The Virtual Desktop's windows to the main display first, synchronously (a window in full screen left to macOS).
+        // Blank Mac screen: the main display back first, so the windows' homes are where they were (BlankMacScreen).
+        endBlank(why: "Sill is quitting")
         if desktopLife.role == .virtualDesktop { _ = moveVirtualDesktopWindowsOut(waitsForFullScreen: false) }
         displays.removeAll()             // the Desktop's display (the stage's went with its window, above)
         displayGuard?.quitting()         // a clean quit while a display was being made is no stop (#380's guard)
@@ -3994,7 +4018,8 @@ package final class StreamCoordinator {
     // while its switch is on (HostConfig.virtualDesktop: Settings › Displays, the menu, a paired device's panel) and this Mac
     // can make it. Its rule is VirtualDesktopLife's (made when a device shows its stop, kept while shown and its grace after,
     // kept while locked until the unlock, removed at once off console, switched off or at the grace's end, at most one change
-    // of the Desktop's display every 3 s and ten a minute, never the main display beside a real screen); its size and rate
+    // of the Desktop's display every 3 s and ten a minute, never the main display beside a real screen unless Blank Mac
+    // screen made it so: BlankMacScreen, "Blank Mac screen" below); its size and rate
     // VirtualDesktopSize's (the matched device's room at Retina, followed after a turn the way probe P2 allows: `followWay`);
     // its windows DesktopWindowLedger's. It is Sill's Desktop display (SillDisplays' `.desktop`), the one a Mac with no
     // screen gets: with no real screen it is that display (HeadlessDesktopPolicy.Watch's), and back to the Virtual Desktop
@@ -4052,6 +4077,8 @@ package final class StreamCoordinator {
         s.exists = displays.exists(.desktop)
         // A test host's said display is one more test stop, never its main display (the first stop is).
         s.isMain = !testVirtualDesktop && headlessDisplay.map { $0.displayID != 0 && CGMainDisplayID() == $0.displayID } ?? false
+        // Blank Mac screen: main because Sill made it so (BlankMacScreen), not by accident: the never-main rule stands aside.
+        s.mainWanted = blankArranged != nil && blankArranged?.virtualDesktop == headlessDisplay?.displayID
         // A test host's screens are SILL_TEST_DISPLAYS' stops, unless SILL_TEST_HEADLESS scripts them.
         if testVirtualDesktop, testHeadlessFile == nil, let stops = catalog.testDisplays {
             s.realScreens = stops.filter { $0.role == .screen && $0.online }.count
@@ -4258,6 +4285,8 @@ package final class StreamCoordinator {
         await catalog.refreshWindows()
         // The windows Sill moved off it before, back in their places (or the same share of its new area).
         bringVirtualDesktopWindowsBack(to: b)
+        // Blank Mac screen: the windows on the real screens onto it, and it the main display (BlankMacScreen).
+        lookAtBlankScreen()
     }
 
     /// An iPhone's pixel-for-pixel size macOS would not make (`came` nil) or did not keep (it came up at `came`), the size
@@ -4513,6 +4542,9 @@ package final class StreamCoordinator {
     /// False when it went meanwhile, or Sill quits. The caller holds `virtualDesktopChanging`.
     private func takeVirtualDesktopAway(movesWindows: Bool, line: ((moved: Int, of: Int, to: String), Bool) -> String) async -> Bool {
         let made = headlessDisplay?.displayID
+        // Blank Mac screen: the main display back first (BlankMacScreen), then a moment for AppKit's screens to follow, so
+        // the windows go back in the coordinates their homes were kept in, and the Desktop leaves it for a real screen.
+        if endBlank(why: "the \(VirtualDesktopWords.name) goes") { try? await Task.sleep(for: .milliseconds(500)) }
         catalog.sillsAsVirtualDesktop = false
         removeTestVirtualStop()
         if active == .desktop, !placeholderStreams, desktopOnSills(desktopStreamDisplay) {
@@ -4534,6 +4566,8 @@ package final class StreamCoordinator {
 
     /// Forgotten as it goes (removed, or by macOS): what it was, its follow, its rate, its status.
     private func virtualDesktopGone() {
+        blankTried = nil
+        blankDry = false
         virtualDesktopNow = nil
         desktopFollow = nil
         testVirtualDisplay = nil
@@ -4568,6 +4602,170 @@ package final class StreamCoordinator {
             status.update { $0.sillDisplay?.virtualDesktop = true }
             print("Virtual Desktop: a real screen works again; Sill's display stays as the Virtual Desktop, which a device shows.")
         }
+    }
+
+    // MARK: Blank Mac screen (this fork; BlankMacScreen, docs/steps/2026-12-13-desktop-only.md, "Blank Mac screen")
+    //
+    // While a device streams the Virtual Desktop, it is this Mac's main display, with the windows of the real screens on it,
+    // and the real screens are black (the darkening's windows, PrivacyScreen; DarkenPolicy rule 13 covers real screens
+    // alone). The arrangement goes back before the Virtual Desktop goes (`takeVirtualDesktopAway`, Quit, macOS's removal),
+    // and macOS undoes it itself when Sill's process ends (`.forAppOnly`). Main actor, as every display of Sill's.
+
+    /// The Virtual Desktop and darkening both on (BlankMacScreen.on).
+    private var blankOn: Bool { Self.blankOn(config) }
+    private static func blankOn(_ c: HostConfig) -> Bool {
+        BlankMacScreen.on(virtualDesktop: c.virtualDesktop, darkenOn: c.darkenScreen != .off)
+    }
+
+    /// The rule now (BlankMacScreen.step), and what it says done: begun once a make of the Virtual Desktop, ended when
+    /// turned off. Asked after each make, at each change of either switch and at each lock change.
+    private func lookAtBlankScreen() {
+        guard !shuttingDown else { return }
+        let vd = displays.exists(.desktop) && desktopLife.role == .virtualDesktop
+        let id = headlessDisplay?.displayID ?? 0
+        switch BlankMacScreen.step(on: blankOn, virtualDesktop: vd, arranged: blankArranged != nil || blankDry,
+                                   locked: lockReading == .screenLocked, offConsole: lockReading == .offConsole) {
+        case .none:
+            break
+        case .begin:
+            guard blankTried != id else { return }
+            blankTried = id
+            beginBlank()
+        case .end:
+            endBlank(why: "turned off")
+            blankTried = nil
+        }
+    }
+
+    /// The windows on the real screens onto the Virtual Desktop (their homes kept: VirtualDesktopApps.bring), then every
+    /// display shifted so it is at 0,0, the main display (BlankMacScreen.origins). A test host, the CLI and the bare
+    /// binary only say so (`blankForReal`, the darkening's rule).
+    private func beginBlank() {
+        guard blankForReal, !testVirtualDesktop, let d = headlessDisplay, d.displayID != 0 else {
+            if !blankDry { print(BlankMacScreen.dryLine) }
+            blankDry = true
+            return
+        }
+        let vd = d.displayID
+        let wasMain = CGMainDisplayID()
+        let wasName = Self.screenName(wasMain)
+        // Moved first, in the coordinates the arrangement goes back to, so each home is where its window was.
+        let moved = bringRealScreenWindows(onto: vd)
+        guard let origins = BlankMacScreen.origins(Self.liveDisplays(), mainAt: vd) else { return }
+        blankArranged = (wasMain, vd)      // before the change: its reconfiguration callback asks VirtualDesktopLife
+        if !origins.isEmpty {
+            let err = Self.configureOrigins(origins)
+            guard err == .success else {
+                blankArranged = nil
+                print(BlankMacScreen.refusedLine(error: err.rawValue, back: false))
+                return
+            }
+        }
+        print(BlankMacScreen.beganLine(was: wasName, moved: moved.moved, of: moved.of, accessibility: AXIsProcessTrusted()))
+        // The pointer onto it, where the device's input lands, if the shift left it on a real screen.
+        let bounds = CGDisplayBounds(vd)
+        if let at = CGEvent(source: nil)?.location, !bounds.contains(at), !lockReading.locked {
+            pointer.sillMoved()
+            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
+        }
+        Task { @MainActor in await self.catalog.refreshWindows() }   // the stops' frames and order, at once
+    }
+
+    /// The main display back (BlankMacScreen.mainBack: the one that was, else the first real screen), `why` in its line;
+    /// true when the arrangement changed (the caller may wait for AppKit's screens). Nothing when Sill arranged nothing.
+    @discardableResult
+    private func endBlank(why: String) -> Bool {
+        blankDry = false
+        guard let arranged = blankArranged else { return false }
+        blankArranged = nil
+        let live = Self.liveDisplays(screensOnly: true)
+        // The real screens in the stops' order where the last look has them, else as CoreGraphics lists them.
+        let ordered = catalog.desktopCandidates.map(\.id).filter { id in live.contains { $0.id == id } }
+        let screens = ordered.isEmpty ? live.map(\.id) : ordered
+        guard let back = BlankMacScreen.mainBack(was: arranged.wasMain, screens: screens) else { return false }
+        let name = Self.screenName(back)
+        guard CGMainDisplayID() != back else {
+            print(BlankMacScreen.endedLine(main: name, why: why))
+            return false
+        }
+        guard let origins = BlankMacScreen.origins(Self.liveDisplays(), mainAt: back), !origins.isEmpty else { return false }
+        let err = Self.configureOrigins(origins)
+        print(err == .success ? BlankMacScreen.endedLine(main: name, why: why) : BlankMacScreen.refusedLine(error: err.rawValue, back: true))
+        return err == .success
+    }
+
+    /// Every app's window of layer 0 on a real screen (BlankMacScreen.brings) onto the Virtual Desktop `vd`, through
+    /// Accessibility (VirtualDesktopApps.bring: the same share of its visible area, its size held to it, the frame it had
+    /// kept in `desktopHomes`, so it goes back there as the Virtual Desktop goes). Only the windows of the Space on screen
+    /// (the window server lists no other), none in full screen (Accessibility does not move one), none without
+    /// Accessibility. How many moved, of how many.
+    private func bringRealScreenWindows(onto vd: CGDirectDisplayID) -> (moved: Int, of: Int) {
+        guard AXIsProcessTrusted() else { return (0, 0) }
+        let bounds = CGDisplayBounds(vd)
+        let area = WindowSizer.visibleArea(around: bounds).flatMap { $0.intersects(bounds) ? $0 : nil } ?? bounds
+        let screens = WindowSizer.displayFrames()
+        guard !bounds.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return (0, 0)
+        }
+        var access = WindowSizer.DesktopWindows(ax: WindowSizer.AXWindows(sizer: sizer), fullScreenWait: 0)
+        var moved = 0, of = 0
+        for info in list {
+            guard let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let b = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
+                  BlankMacScreen.brings(layer: info[kCGWindowLayer as String] as? Int ?? -1,
+                                        alpha: info[kCGWindowAlpha as String] as? Double ?? 1, pid: pid, ownPID: getpid(),
+                                        frame: rect, virtualDesktop: bounds, screens: screens) else { continue }
+            of += 1
+            guard let ax = WindowSizer.axWindow(pid: pid, frame: rect) else { continue }
+            AXUIElementSetMessagingTimeout(ax, 1.0)
+            // No title: Sill.log names no window (the plan's privacy rule).
+            let p = WindowSizer.Placement(windowID: id, pid: pid, element: ax, originalFrame: rect,
+                                          appName: (info[kCGWindowOwnerName as String] as? String) ?? "?", title: "")
+            if access.isFullScreen(p) { continue }      // its own Space: left where it is
+            if case .moved = VirtualDesktopApps.bring(id, p, virtualDesktop: bounds, area: area, screens: screens, on: &access,
+                                                      homes: &desktopHomes) {
+                moved += 1
+            }
+        }
+        return (moved, of)
+    }
+
+    /// The online displays as BlankMacScreen.origins moves them (`screensOnly`: only real screens, DesktopDisplays.role:
+    /// never Sill's own displays nor macOS's stand-in).
+    private static func liveDisplays(screensOnly: Bool = false) -> [BlankMacScreen.Display] {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).compactMap { id in
+            if screensOnly, DesktopDisplays.role(vendor: CGDisplayVendorNumber(id), product: CGDisplayModelNumber(id), madeByStage: false) != .screen {
+                return nil
+            }
+            return BlankMacScreen.Display(id: id, origin: CGDisplayBounds(id).origin, mirrors: CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay)
+        }
+    }
+
+    /// One reconfiguration of the displays' origins, without the fade, for this process only (`.forAppOnly`: macOS puts
+    /// the arrangement back when Sill's process ends, a crash or a kill included). The error, `.success` when done.
+    private static func configureOrigins(_ origins: [UInt32: CGPoint]) -> CGError {
+        var config: CGDisplayConfigRef?
+        var err = CGBeginDisplayConfiguration(&config)
+        guard err == .success, let config else { return err }
+        _ = CGConfigureDisplayFadeEffect(config, 0, 0, 0, 0, 0)
+        for (id, p) in origins.sorted(by: { $0.key < $1.key }) {
+            err = CGConfigureDisplayOrigin(config, id, Int32(p.x.rounded()), Int32(p.y.rounded()))
+            if err != .success { _ = CGCancelDisplayConfiguration(config); return err }
+        }
+        return CGCompleteDisplayConfiguration(config, .forAppOnly)
+    }
+
+    /// A display's name for the log (NSScreen's, cleaned), else "display 3".
+    private static func screenName(_ id: CGDirectDisplayID) -> String {
+        let name = SafeText.label(VirtualStage.screen(for: id)?.localizedName ?? "", limit: 64)
+        return name.isEmpty ? "display \(id)" : name
     }
 
     /// The windows on the Virtual Desktop now, to the main display (DesktopWindowLedger.moveAllOut): each app's window of
@@ -4938,6 +5136,7 @@ package final class StreamCoordinator {
     /// display again as HeadlessDesktopPolicy.Watch says). Its windows are where macOS put them.
     private func desktopDisplayLost() {
         let wasVirtual = desktopLife.role == .virtualDesktop
+        endBlank(why: "macOS removed the \(VirtualDesktopWords.name)")   // the main display it was, if macOS picked another
         desktopLife.removed(at: CFAbsoluteTimeGetCurrent())
         if wasVirtual { virtualDesktopGone() } else { headlessHz = nil; status.update { $0.sillDisplay = nil } }
         catalog.keepsSills = false

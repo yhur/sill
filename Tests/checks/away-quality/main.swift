@@ -243,8 +243,10 @@ do {
 // its keys locking once it is on, named in the log's line both ways, kept by `validated`, set by a HostConfig made with
 // them, never moved by a device's change at home or away, and no other knob moved by them.
 do {
-    check(standard.darkenScreen == .off && HostConfig.app.darkenScreen == .off, "standard and app: darkening off")
-    check(standard.darkenKeysLock && HostConfig.app.darkenKeysLock, "standard and app: a key on the dark Mac locks it, once darkening is on")
+    // This fork's Sill.app (HostConfig.app, Blank Mac screen: docs/steps/2026-12-13-desktop-only.md): dark while any device is
+    // connected, a key passing; the CLI's `standard` as upstream's.
+    check(standard.darkenScreen == .off && HostConfig.app.darkenScreen == .any, "standard: darkening off; app (this fork): on for any device")
+    check(standard.darkenKeysLock && !HostConfig.app.darkenKeysLock, "standard: a key on the dark Mac locks it, once darkening is on; app (this fork): it passes")
     eq(HostConfig.Darken.allCases.map(\.rawValue), ["off", "away", "any"], "the scopes' names (the CLI's --darken=away|any)")
     var on = standard
     on.darkenScreen = .away
@@ -287,7 +289,7 @@ do {
 // device's change at home or away, and moving no other knob.
 do {
     check(standard.darkenWait == .short && HostConfig.app.darkenWait == .short, "standard and app: dark 5 s after the last device leaves")
-    check(standard.darkenHidesPointer && HostConfig.app.darkenHidesPointer, "standard and app: the pointer hidden on the dark screen")
+    check(standard.darkenHidesPointer && !HostConfig.app.darkenHidesPointer, "standard: the pointer hidden on the dark screen; app (this fork): shown, as the picture draws it")
     eq(HostConfig.DarkenWait.allCases.map(\.rawValue), [5, 30], "the two waits, in seconds (the CLI's --darken-wait=5|30, the saved value)")
     eq(HostConfig.DarkenWait.allCases.map(\.seconds), [5.0, 30.0], "and as the rule's seconds")
     var long = standard
@@ -495,7 +497,7 @@ do {
 // Mac), taken only from a paired session, home or away (open decision 11 (a)), on only where this host can make it now,
 // off always; not reported to devices before the coordinator makes it (phase 2b's commit 8).
 do {
-    check(!standard.virtualDesktop && !HostConfig.app.virtualDesktop, "standard and app: the Virtual Desktop off")
+    check(!standard.virtualDesktop && HostConfig.app.virtualDesktop, "standard: the Virtual Desktop off; app (this fork, Blank Mac screen): on")
     var on = standard
     on.virtualDesktop = true
     eq(standard.changes(to: on), "virtual desktop off → on", "changes: the Virtual Desktop's switch")
@@ -678,9 +680,15 @@ do {
     var sameButTheTwo = app
     sameButTheTwo.virtualDisplay = standard.virtualDisplay
     sameButTheTwo.sendAudio = standard.sendAudio
-    check(sameButTheTwo == standard, "app is standard but for the virtual display and Send Audio")
+    // This fork's Blank Mac screen (BlankMacScreen): the Virtual Desktop and darkening on, a key passing, the pointer shown.
+    sameButTheTwo.virtualDesktop = standard.virtualDesktop
+    sameButTheTwo.darkenScreen = standard.darkenScreen
+    sameButTheTwo.darkenKeysLock = standard.darkenKeysLock
+    sameButTheTwo.darkenHidesPointer = standard.darkenHidesPointer
+    check(sameButTheTwo == standard, "app is standard but for the virtual display, Send Audio and this fork's Blank Mac screen")
     check(app.validated() == app, "app is valid as it is")
-    eq(standard.changes(to: app), "virtual display off → on, send audio off → on", "changes: the two knobs that differ")
+    eq(standard.changes(to: app), "virtual display off → on, send audio off → on, darken the screen off → any, a key on the dark Mac locks → passes, "
+       + "the pointer on the dark screen hidden → shown, virtual desktop off → on", "changes: the knobs that differ")
 }
 
 // Send Audio after an update (issue #419): an update keeps what its user had. Coming from 0.5.x (the

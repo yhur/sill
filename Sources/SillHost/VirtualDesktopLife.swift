@@ -26,7 +26,11 @@ import Foundation
 /// - **Never the main display beside a real screen** (open decision 7 (a); the 2026-11-12 build 1411 night's shape,
 ///   #357's suspect): once a real screen has worked `mainAfter` (2 s, as Watch's hysteresis), Sill's display in this role
 ///   that is still the main display (CGMainDisplayID) goes, locked or not, as the headless release does. One that macOS
-///   left as an extra display stays while it is the Virtual Desktop and a device shows it.
+///   left as an extra display stays while it is the Virtual Desktop and a device shows it. **But when Sill made it main
+///   itself** (`mainWanted`: this fork's Blank Mac screen, BlankMacScreen, docs/steps/2026-12-13-desktop-only.md): then it
+///   is kept as any other Virtual Desktop. The rule guarded against #357, a picked window streaming black from the stage
+///   while Sill's display had become main by accident; this fork streams no window (no stage, desktop-only stage 5), and
+///   a main display Sill chose is put back by Sill (and by macOS when Sill ends: `.forAppOnly`).
 /// - **The roles change hands without a second display**: the last real screen goes while it exists, and it is the
 ///   headless one (macOS makes it main); a real screen comes back while a device shows it with the switch on and it is
 ///   not the main display, and it is the Virtual Desktop again; otherwise the headless release (Watch's).
@@ -69,6 +73,9 @@ struct VirtualDesktopLife: Equatable {
         var exists = false
         /// It is the main display (CGMainDisplayID).
         var isMain = false
+        /// Sill made it the main display itself this session (BlankMacScreen's arrangement): the never-main rule does not
+        /// apply, and a real screen's return leaves it the Virtual Desktop even while it is main.
+        var mainWanted = false
         /// The real screens that work, as HeadlessDesktopPolicy.realDisplays counts them (macOS's stand-in and Sill's
         /// own are none; an asleep monitor counts). None: Sill's display is the headless one.
         var realScreens = 1
@@ -153,7 +160,7 @@ struct VirtualDesktopLife: Equatable {
             // No real screen: the headless display, whatever it was made as. One Sill was not told it made: Watch's too,
             // never removed here.
             role = .headless
-        } else if role == .headless, s.switchOn, s.shown, !s.isMain, !s.locked, !s.offConsole {
+        } else if role == .headless, s.switchOn, s.shown, !s.isMain || s.mainWanted, !s.locked, !s.offConsole {
             // A real screen back while a device shows it with the switch on, and macOS left it an extra display: it stays
             // as the Virtual Desktop (plan §1); otherwise the headless release, Watch's.
             role = .virtualDesktop
@@ -165,7 +172,7 @@ struct VirtualDesktopLife: Equatable {
         }
         guard role == .virtualDesktop else { return .headless }
         if s.offConsole { return .remove(.offConsole) }
-        if s.isMain {
+        if s.isMain, !s.mainWanted {
             let due = (realSince ?? now) + Self.mainAfter
             return now >= due ? spaced(.remove(.main), now: now) : .keep(until: due)
         }

@@ -464,6 +464,14 @@ final class WindowCatalog {
     /// on it (the coordinator's `makeAudioSource`), so a step never restarts the sound. Else macOS's first.
     var mainDisplay: SCDisplay? { lookedDisplays.first { $0.displayID == CGMainDisplayID() } ?? lookedDisplays.first }
 
+    /// The display the Desktop's sound is built on: the main display while it is a real screen, else (the Virtual Desktop
+    /// made main by this fork's Blank Mac screen, BlankMacScreen) the first real screen, so the sound never rides on a
+    /// display that goes before the session ends; else `mainDisplay`.
+    var audioDisplay: SCDisplay? {
+        let real = lookedDisplays.filter { role(of: $0.displayID) == .screen }
+        return real.first { $0.displayID == CGMainDisplayID() } ?? real.first ?? mainDisplay
+    }
+
     /// A device is connected again after none was: a choice older than its span is forgotten, so the
     /// session begins on the main display (DesktopDisplays.keepsChoice).
     private func devicesArrived() {

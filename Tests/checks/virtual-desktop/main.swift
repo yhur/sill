@@ -1306,6 +1306,22 @@ check(main.look(ms, at: 2) == .spaced(.remove(.main), until: 3), "…then remove
 ms.locked = true
 ms.shown = false
 check(main.look(ms, at: 3) == .remove(.main), "…locked or not")
+// Blank Mac screen (this fork, BlankMacScreen): main because Sill made it so is kept as any Virtual Desktop.
+var wanted = Life(grace: 30)
+var ws = asked
+_ = wanted.look(ws, at: 0)
+wanted.made(.virtualDesktop, at: 0)
+ws.exists = true
+ws.isMain = true
+ws.mainWanted = true
+check(wanted.look(ws, at: 10) == .keep(until: nil), "main as Sill made it, shown: kept past the 2 s")
+ws.shown = false
+check(wanted.look(ws, at: 11) == .keep(until: 41), "…its grace once nobody shows it")
+ws.locked = true
+check(wanted.look(ws, at: 50) == .keep(until: nil), "…kept while locked, never removed as main")
+ws.locked = false
+check(wanted.look(ws, at: 51) == .keep(until: 81), "…its grace from the unlock")
+check(wanted.look(ws, at: 81) == .remove(.grace), "…then removed for the grace")
 // The headless release's 2 s (HeadlessDesktopPolicy.Watch.hysteresis, VirtualDisplay.swift, which this check does not
 // compile), read as text from the repository this file is in.
 let watchSource = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../Sources/SillHost/VirtualDisplay.swift")
@@ -1332,6 +1348,16 @@ check(roles.look(rs, at: 20) == .headless, "a real screen back while it is the m
 rs.isMain = false
 check(roles.look(rs, at: 20.5) == .keep(until: nil) && roles.role == .virtualDesktop,
       "an extra display again, shown, the switch on: the Virtual Desktop again")
+// Blank Mac screen: made main by Sill, the lid closed (headless), opened again: still main, the Virtual Desktop again.
+var lid = Life(grace: 30)
+var lidSeen = asked
+_ = lid.look(lidSeen, at: 0)
+lid.made(.virtualDesktop, at: 0)
+lidSeen.exists = true; lidSeen.isMain = true; lidSeen.mainWanted = true
+lidSeen.realScreens = 0
+check(lid.look(lidSeen, at: 5) == .headless, "made main by Sill, the lid closed: the headless display")
+lidSeen.realScreens = 1
+check(lid.look(lidSeen, at: 9) == .keep(until: nil) && lid.role == .virtualDesktop, "…the lid opened, still main as Sill made it: the Virtual Desktop again")
 var release = Life(grace: 30)
 var hs = asked
 hs.exists = true
@@ -1600,6 +1626,7 @@ for session in 0..<5_000 {
     let realRate = churn ? 0.05 : quiet ? 0.004 : 0.02
     let lockRate = quiet ? 0.005 : 0.02, consoleRate = quiet ? 0.002 : 0.01, mainRate = quiet ? 0.002 : 0.01
     var wants = Bool.random(using: &rng)            // a device on the Desktop (the headless role's ask)
+    let blank = session % 3 == 2                    // this fork's Blank Mac screen: Sill makes it main after each make
     var exists = false, role: Life.Role?
     var changes: [Double] = []
     var lastShown: Double?, wasShown = false, lastUnlock: Double?, wasLocked = false, madeAt = 0.0
@@ -1644,7 +1671,8 @@ for session in 0..<5_000 {
         if s.realScreens > 0 { if realSince == nil { realSince = t }; realGone = nil } else { realSince = nil; if realGone == nil { realGone = t } }
         if s.switchOn { offSince = nil } else if offSince == nil { offSince = t }
         if exists, s.realScreens == 0 { role = .headless }
-        if exists, role == .headless, s.realScreens > 0, s.switchOn, s.shown, !s.isMain, !s.locked, !s.offConsole {
+        s.mainWanted = blank && exists && s.isMain      // main because Sill made it so
+        if exists, role == .headless, s.realScreens > 0, s.switchOn, s.shown, !s.isMain || s.mainWanted, !s.locked, !s.offConsole {
             role = .virtualDesktop
             tally["taken over", default: 0] += 1
         }
@@ -1662,7 +1690,7 @@ for session in 0..<5_000 {
             if !canMake { v("made only when asked", "\(s)") }
             if t < free - 1e-9 { v("spacing", "a make at \(t), the next allowed at \(free)") }
             exists = true; role = .virtualDesktop; madeAt = t
-            s.isMain = Double.random(in: 0..<1, using: &rng) < 0.02
+            s.isMain = blank || Double.random(in: 0..<1, using: &rng) < 0.02
             l.made(.virtualDesktop, at: t)
             changes.append(t)
         case .remove(let why):
@@ -1679,7 +1707,7 @@ for session in 0..<5_000 {
             case .switchedOff: if s.switchOn { v("removal reasons", "removed as off while on") }
             case .offConsole: if !s.offConsole { v("removal reasons", "removed as off console while on it") }
             case .main:
-                if !s.isMain || s.realScreens == 0 || (realSince.map { t - $0 < 2 - 1e-9 } ?? true) { v("removal reasons", "removed as main: \(s), real since \(String(describing: realSince))") }
+                if !s.isMain || s.mainWanted || s.realScreens == 0 || (realSince.map { t - $0 < 2 - 1e-9 } ?? true) { v("removal reasons", "removed as main: \(s), real since \(String(describing: realSince))") }
             }
             exists = false; role = nil; s.isMain = false
             l.removed(at: t)
@@ -1690,6 +1718,7 @@ for session in 0..<5_000 {
             if case .remove(.offConsole) = c { v("off console at once", "off console waits") }
         case .keep(let until):
             tally[s.locked ? "kept locked" : "kept", default: 0] += 1
+            if s.mainWanted, role == .virtualDesktop { tally["kept main as Sill made it", default: 0] += 1 }
             if !exists || role != .virtualDesktop { v("answers", "kept \(String(describing: role))") }
             if let until, until <= t { v("answers", "a keep until \(until)") }
         case .headless:
@@ -1714,8 +1743,8 @@ for session in 0..<5_000 {
         // After the look (and what it changed): the spacing as it stands now.
         let freeAfter = allowed()
         if exists, s.offConsole { v("off console at once", "still there off console") }
-        if exists, s.isMain, s.realScreens > 0, let r = realSince, t - r >= 2, t >= freeAfter { v("never main", "the main display beside a real screen since \(r)") }
-        if exists, role == .virtualDesktop, !s.locked, !s.offConsole, !s.isMain, t >= freeAfter {
+        if exists, s.isMain, !s.mainWanted, s.realScreens > 0, let r = realSince, t - r >= 2, t >= freeAfter { v("never main", "the main display beside a real screen since \(r)") }
+        if exists, role == .virtualDesktop, !s.locked, !s.offConsole, !s.isMain || s.mainWanted, t >= freeAfter {
             let from = max(lastShown ?? madeAt, lastUnlock ?? -Double.infinity, madeAt)
             if !s.shown, t - from >= grace { v("none for nobody", "not shown since \(from) (grace \(grace) s)") }
             if let o = offSince, o < t { v("switched off goes", "off since \(o)") }
@@ -1729,7 +1758,7 @@ for session in 0..<5_000 {
 // locked, 2,600–2,700 headless made, 2,300–2,400 released, 290–310 taken over.)
 for (what, least) in [("made", 2_000), ("removed grace", 80), ("removed switchedOff", 1_200), ("removed offConsole", 200), ("removed main", 250),
                       ("spaced", 7_000), ("spaced by the minute", 800), ("kept locked", 30_000), ("headless made", 800),
-                      ("headless released", 700), ("taken over", 90),
+                      ("headless released", 700), ("taken over", 90), ("kept main as Sill made it", 2_000),
                       // Both of Settings' waits, and the wait changed while sessions ran (2026-11-29).
                       ("removed grace at 5 s", 60), ("removed grace at 30 s", 30), ("grace changed", 100)] {
     check((tally[what] ?? 0) >= least, "the random sessions did \(what) \(tally[what] ?? 0) times, under \(least)")
