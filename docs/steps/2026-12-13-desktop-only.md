@@ -150,3 +150,53 @@ Not done here (stage 5, the Mac): a stock Mac still sends thumbnails, icons and 
 dropped), and the wire's kinds and types stay as they are (Sources/StreamProtocol untouched). The check
 `menus` compiles the Mac's MenuFormat and MenuPolicy, so it stays until stage 5. docs/menu-bar-plan.md and
 the older step files stay as history.
+
+## Stage 5: the Mac side of app windows, the Mac's menus and recording
+
+Deleted: MenuMirror, MenuReader, MenuPolicy, MenuFormat, MenuSelfTest (and `--menu-selftest` in the CLI and
+Sill.app), RecordingNotice, InstalledApps, AppWindows.swift, `Sources/CaptureProbe/` and its Package.swift target
+(a milestone 3 probe, never shipped); `Scripts/menu-check/`, `Scripts/menufixture.swift` and
+`Scripts/desktop-check/apps.py` (each drove only what went); the checks `menus`, `recording-notice` and
+`installed-apps`. CatalogLook stays: the Desktop's start still judges the catalog's look by it.
+
+What the Mac sends now: the window list (kind 2) with `windows: []` always, `active`, the Desktop's stops
+(`desktopDisplays`, names, `desktopVirtual`) and every other field as before but `recordings`, which is left out
+(nil, as a host from before #284). The Desktop never was an entry in `windows`: it rides on `active` and the stops,
+so a stock device reads the list as it reads a locked Mac's (no strip), and with nothing streaming asks for the
+Desktop by itself (DiscoveryPolicy.autoDesktop's `.nothing`). No thumbnail, app icon or app list (kinds 3, 4, 5)
+is made or sent: WindowCatalog lost its thumbnails, icons, installed apps' scan and volume watch, its `locked`
+withholding and `takeWithheld`; the coordinator its `appsAndIconsSent`, `sendWithheldAppsAndIcons` and the
+catalog's three callbacks; StreamServer its `onCatalogWithheld`. No menus (kind 24) either. A device's pick of a
+`.window` source is ignored with one line ("Window N asked for by ‹device›: ignored; this Mac streams the Desktop
+alone.", `pick.window.ignored`), and that device is sent the list again. StreamServer reads and drops kinds 7
+(launchApp), 15 (windowCommand), 25 (pressMenuItem) and 27 (fetchMenu) beside 34, 45 and 49, so none acts, wakes a
+display or counts as someone at the device; the coordinator lost their cases, their lock requests and the menus'
+refusal. The CLI's window match (a bare argument) and `--no-virtual-desktop-apps` are gone, and so are the
+coordinator's `pendingLaunch`, `launchOnVirtualDesktop`, `bringToVirtualDesktop`, `desktopLaunches`, the menus'
+target, front-app watch and focus (`focusForMenus`), and SILL_TEST_MENU_PID. The recording's lines, the menu's
+"‹iPad› is recording the stream." and its row's "Recording", `HostStatusSnapshot.Device.recording` and the bare
+app's two recording preview samples went with RecordingNotice.
+
+Sill.app's Settings: Displays lost Stream from a virtual display (it staged a picked window) and its Last window
+row, and Open apps on the Virtual Desktop with its footnote (VirtualDesktopSection keeps its `apps` binding,
+unshown); Permissions lost the Removable Volumes row (the Apps list's drives and a files folder on one are both
+cut; RemovableVolumesPermission, its row view and the `permission-rows` check stay, unused). The status card's
+"Pick a window on the device to start streaming." reads "The desktop starts streaming on the device." The menu
+bar's items are unchanged.
+
+The bundle ID: Packaging/Info.plist says `com.tosshub.sill.mac` (this fork's, kept), and codesign makes the bundle
+ID the signing identifier, so `AppIdentity.sill` (Sources/SillMenuBar/AppIdentity.swift) now says it too:
+otherwise this fork's own signed Sill.app would read as a test host and take TEST ONLY hooks. The check
+`test-host` compares the two ("Sill's identifier is Packaging/Info.plist's"); its literals and its mutant moved to
+the new ID, near misses the same shape as before. Not changed, and to look at before a signed release of the fork:
+the update pin (UpdateInstallPolicy, sign-update.sh, sign-nightly.sh: `me.saffer.sill.mac`, team 9B2KKVM937), the
+keychain access group in make-app.sh and SillRelease.entitlements, and AppModel's `.me.saffer.sill.mac` suffix.
+
+Kept on purpose: WindowCatalog's window list (the Virtual Desktop, the stage, tab swaps), WindowCapture,
+VirtualStage, WindowSizer, WindowRestore, DesktopWindowLedger, VirtualDesktopApps (its `moveAllOut` and the test
+host's said windows still run; the vd-apps check pins the rest), the window-streaming paths inside `select` (no
+device reaches them now), HostConfig's `virtualDisplay` and `virtualDesktopApps` (a stock device's panel still shows
+both switches; neither does anything now), LockPolicy's launch, window-command and menu cases (its check pins
+them), StreamProtocol untouched (kinds 3, 4, 5, 7, 15, 24, 25, 27 stay reserved), `Scripts/sillclient.py`'s
+`--menus`, `--fetch`, `--press`, `--raw7`, `--raw25` and `--raw27` (a host now drops what they send). A stock device's Menus button
+gets no answer to its kind 27 (it waits); this fork's iPhone sends none since stage 4.

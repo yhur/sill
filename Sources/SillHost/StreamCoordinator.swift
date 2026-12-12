@@ -217,12 +217,10 @@ package final class StreamCoordinator {
             // The Mac's cursor shape, never while it is locked (LockPolicy: another user's, or the lock screen's).
             cursorShapes.running = active != .none && lockAllowed.pointer
             pointer.setGeometry(pointerGeometry(), fps: fps)   // also on a restart of the same source
-            menuTargetChanged()                     // the menus' app follows the source (only for devices that asked)
             audioFollow()                           // and the sound (the same app keeps its stream)
         }
     }
     private var rectCache: (id: CGWindowID, rect: CGRect, at: CFAbsoluteTime)?
-    private var pendingLaunch: String?
     private var switching = false
     /// Fallback virtual display created for Desktop mode on a headless Mac or closed-lid MacBook (#61): the Desktop
     /// role's display, made and removed by SillDisplays, as every display of Sill's.
@@ -340,9 +338,9 @@ package final class StreamCoordinator {
     /// have the Virtual Desktop and only says it makes it, listed as one more test stop (`testVirtualDesktopID`).
     private let testVirtualDesktop: Bool
     private static let testVirtualDesktopID: UInt32 = 0x5D
-    // Open Apps on the Virtual Desktop (HostConfig.virtualDesktopApps; VirtualDesktopApps): the apps opened to go there whose
-    // first window has not come yet, the windows brought over with where each was, and a test host's said apps.
-    private var desktopLaunches = VirtualDesktopApps.Waits()
+    // The windows brought onto the Virtual Desktop with where each was (VirtualDesktopApps), and a test host's said apps.
+    // Open Apps on the Virtual Desktop itself (a device's Apps list, kind 7) is cut from this fork
+    // (docs/steps/2026-12-13-desktop-only.md, "Stage 5").
     private var desktopHomes = VirtualDesktopApps.Homes()
     /// TEST ONLY (SILL_TEST_VD_APPS on a test host whose Virtual Desktop is only said): its apps and windows, only said.
     private var testApps: VirtualDesktopApps.TestApps?
@@ -402,9 +400,6 @@ package final class StreamCoordinator {
     /// A device asks once per interruption, again only when the keyframe has not come in 4 s or more,
     /// 2 s apart at least (KeyframeRecovery), and each costs a keyframe to every device.
     private var keyframeRequestAt: [ObjectIdentifier: CFAbsoluteTime] = [:]
-    /// Each connected device's recording lines (#284, RecordingNotice): what the log last said of its
-    /// reports, at most a line every 10 s. Forgotten when its connection closes, after its last line.
-    private var recordingLines: [ObjectIdentifier: RecordingNotice.Lines] = [:]
     /// TEST ONLY. `SILL_TEST_KEYFRAME_IGNORE=<n>` on a --synthetic host: the first n keyframe requests
     /// it takes are ignored, with a line each, as a Mac from before kind 44 skips every one, so a
     /// device's ask again after its wait runs for real (`keyframeIgnoreHook`). Zero otherwise.
@@ -482,9 +477,6 @@ package final class StreamCoordinator {
     /// The last window list built was a locked one (`listMessage`): an unlock `lockChanged` missed (its
     /// changes coalesced) still sends the devices the unlocked one.
     private var lockedListSent = false
-    /// The connections whose catalog brought the icons and the installed apps (`sendCatalog` while
-    /// unlocked): one that connected while this Mac was locked gets all of them at the unlock.
-    private var appsAndIconsSent: Set<ObjectIdentifier> = []
     /// The requests the lock refused: one line a minute at most for each kind, the first at once.
     private lazy var lockRefusals: [LockPolicy.Refusal: RefusalSummary] = Dictionary(uniqueKeysWithValues:
         LockPolicy.Refusal.allCases.map { kind in
@@ -517,9 +509,6 @@ package final class StreamCoordinator {
     private var judgedQuality: LinkJudge.Quality?
     /// When each connection last asked for a pairing code (kind 21): once per 30 s.
     private var lastPairingWanted: [ObjectIdentifier: CFAbsoluteTime] = [:]
-    /// The streamed app's menus, for the devices that asked for them (kinds 24, 25 and 27,
-    /// MenuMirror). Reads and presses nothing for a device that never asked.
-    let menus: MenuMirror
     /// The clipboard both ways (kind 32, HostClipboard; docs/clipboard-plan.md), for the devices that
     /// subscribed, while Share clipboard with devices (`HostConfig.shareClipboard`) is on. Looks at
     /// nothing while nobody subscribes.
@@ -530,24 +519,12 @@ package final class StreamCoordinator {
     /// ignores kinds 34 and 49.
     private let filesIdentity: Bool
     /// The Mac's sound (kind 43, AudioPipeline): the sound of what streams, to the devices that play
-    /// it, while Send Audio is on. It follows the source from `active`'s didSet, as the pointer and
-    /// the menus do, so the picture always starts first, and nothing of it waits on the picture or the
+    /// it, while Send Audio is on. It follows the source from `active`'s didSet, as the pointer
+    /// does, so the picture always starts first, and nothing of it waits on the picture or the
     /// other way round.
     let audio = AudioPipeline()
     /// Connected devices that play the sound (the server's count, from their hellos).
     private var audioListeners = 0
-    /// TEST ONLY. `SILL_TEST_MENU_PID=<pid>` on a --synthetic host: the test pattern's menus are that
-    /// process's (the gates' fixture, Scripts/menufixture.swift), read and pressed through the same
-    /// code, never activated (the Desktop's rule). Nil otherwise; `testMenuLine` is what `start`
-    /// prints about it, only when the variable is set.
-    private let testMenuPID: pid_t?
-    private let testMenuLine: String?
-    /// The Desktop's frontmost app is looked at again 0.3 s after a device's click or key, at most
-    /// once per 0.5 s (a click on another app's window activates it 50–200 ms later).
-    private var menuFrontCheckAt: CFAbsoluteTime = 0
-    private var menuFrontCheckPending = false
-    /// Under the AppKit loop, while a device subscribes: app activations on the Mac.
-    private var frontmostObserver: NSObjectProtocol?
 
     /// `config` is validated, and its virtual display forced off without the AppKit loop, which
     /// the display needs (VirtualDisplay.swift, "Event loop"). `appKitLoop`: see the property.
@@ -642,15 +619,11 @@ package final class StreamCoordinator {
         gesturesDry = synthetic                            // a test host never posts a gesture (§7.4)
         displayWake = DisplayWake(testHost: synthetic)     // nor declares user activity (issue #134)
         testHotKeys = synthetic ? Self.testHotKeyTable() : nil
-        menus = MenuMirror(server: server)
         let launch = UUID().uuidString
         launchID = launch
         // A synthetic host shares a pasteboard of its own, never this Mac's clipboard.
         clipboard = HostClipboard(server: server, enabled: config.shareClipboard, images: config.shareClipboardImages,
                                   launchID: launch, synthetic: synthetic)
-        let hook = Self.testMenuHook(synthetic: synthetic)
-        testMenuPID = hook.pid
-        testMenuLine = hook.line
         self.remote = remote
         // Direct Wireless is the listener's: built with it at start, replaced when it changes (adopt).
         server.setPeerToPeer(config.directWireless)
@@ -680,24 +653,14 @@ package final class StreamCoordinator {
         // Show this account while another user is on the screen (docs/off-console-plan.md): the gate has the
         // switch before its first reading, so that reading's line and the first frames already follow it.
         gate.setOffConsoleView(config.offConsoleView)
-        // An icon or the apps that raced the lock (the gate withheld them on the network queue after this
-        // side had sent them): the device they were for gets every icon and the apps at the unlock.
-        server.onCatalogWithheld = { [weak self] id in
-            Task { @MainActor in
-                guard let self else { return }
-                if let id { self.appsAndIconsSent.remove(id) } else { self.appsAndIconsSent.removeAll() }
-            }
-        }
         // Darken this Mac's screen, rule 6 (the Virtual Desktop first): its wait's end asks whether Sill's own display goes.
         darken.sillDisplayGoes = { [weak self] within in self?.sillDisplayGoes(within: within) ?? false }
-        catalog.isLocked = { !gate.allowed.windows }    // the off-console view lists windows and takes thumbnails
         // TEST ONLY: a test host's stops in place of this Mac's displays (SILL_TEST_DISPLAYS).
         if let stops = displaysHook.stops {
             catalog.testDisplays = stops.map(\.display)
             testDisplayScales = Dictionary(stops.map { ($0.display.id, $0.scale) }, uniquingKeysWith: { a, _ in a })
         }
         clipboard.isLocked = { gate.locked }
-        menus.isLocked = { gate.locked }
         injector.lockReading = { gate.reading }
         stage.mayWarp = { gate.reading != .offConsole }       // the cursor is the console's then, never moved from here
         stage.mayMakeDisplay = { !gate.locked }
@@ -724,9 +687,6 @@ package final class StreamCoordinator {
         // every device gets a fresh state in `sendCatalog`, so early calls are harmless.
         status.onChange = { [weak self] in self?.publishSettings() }
         injector.repeatLanding = { [weak self] in self?.keyRepeatLanding() ?? .nowhere }
-        menus.prepare = { [weak self] in await self?.focusForMenus() ?? true }
-        menus.currentTarget = { [weak self] in self?.menuTarget() }
-        menus.onSubscribersChanged = { [weak self] any in self?.watchFrontmostApp(any) }
         catalog.onPolled = { [weak self] in self?.catalogPolled() }
         // The sound's messages go straight from its queue to the network queue; its status to the Mac's.
         let server = self.server
@@ -792,9 +752,8 @@ package final class StreamCoordinator {
                 // A sleeping display gives black frames: the session's start wakes it, as a key would
                 // (not at a locked Mac, which streams none of it: DisplayWake's gate in `deviceActive`).
                 if !cut { self.deviceActive(.connect, connection) }
-                // Catalog first: the client's UI needs it even if the keyframe is slow to come. A locked
-                // Mac's has no windows, icons or apps from the first (the gate's reading now, LockPolicy).
-                self.catalog.thumbnailsWanted = true
+                // Catalog first: the client's UI needs it even if the keyframe is slow to come. No thumbnails,
+                // icons or apps in this fork (docs/steps/2026-12-13-desktop-only.md, "Stage 5").
                 self.sendCatalog(to: connection)
                 self.encoder?.requestKeyframe()
             }
@@ -844,11 +803,9 @@ package final class StreamCoordinator {
                 self.routes[id] = nil
                 self.lastPairingWanted[id] = nil
                 self.connections[id] = nil
-                self.appsAndIconsSent.remove(id)
                 self.lastPublished[id] = nil
                 self.linkReports[id] = nil
                 if self.flipWait == id { self.flipWait = nil }
-                self.menus.clientLeft(connection)
                 self.clipboard.clientLeft(connection)
                 self.displayWake.forget(id)
                 // Its keys go up, and its buttons when the Mac no longer served it (`revoked`, read before
@@ -857,11 +814,6 @@ package final class StreamCoordinator {
                 // takes is never revoked.
                 self.releaseKeys(of: id)
                 self.revoked.remove(id)
-                // Its last recording line (RecordingNotice): that it left while recording, or a stop the
-                // log held back. Before it leaves the snapshot, which names it.
-                if var lines = self.recordingLines.removeValue(forKey: id), let line = lines.closed() {
-                    print(RecordingNotice.text(line, device: self.deviceName(connection)))
-                }
                 self.status.update { $0.devices.removeAll { $0.id == id } }
                 // The last device at home left devices away behind: the away quality, at once.
                 let flipped = self.routesChanged(joined: nil, endpoint: nil)
@@ -919,11 +871,6 @@ package final class StreamCoordinator {
             let now = Date().timeIntervalSince1970
             self?.server.broadcast(StreamMessage(kind: .cursorShape, timestamp: now, isKeyframe: false, payload: blob))
         }
-        catalog.onInstalledAppsReady = { [weak self] apps in
-            guard let self else { return }
-            self.server.broadcast(StreamMessage(kind: .appList, timestamp: Date().timeIntervalSince1970,
-                                                isKeyframe: false, payload: Wire.encode(apps)))
-        }
         // Each message with the gate's reading as it arrived (the network queue's): judged by the more
         // restrictive of that and the reading when it is handled (LockPolicy.restrictive).
         server.onMessage = { [weak self] message, connection, arrived in
@@ -936,14 +883,6 @@ package final class StreamCoordinator {
             guard let self else { return }
             self.broadcastList()
             Task { @MainActor in await self.followDesktopDisplay() }
-        }
-        catalog.onThumbnail = { [weak self] id, jpeg in
-            self?.server.broadcast(StreamMessage(kind: .thumbnail, timestamp: Date().timeIntervalSince1970, isKeyframe: false,
-                                                 payload: ImageBlob.encodeThumbnail(windowID: id, jpeg: jpeg)))
-        }
-        catalog.onNewIcon = { [weak self] id, png in
-            self?.server.broadcast(StreamMessage(kind: .appIcon, timestamp: Date().timeIntervalSince1970, isKeyframe: false,
-                                                 payload: ImageBlob.encodeIcon(bundleID: id, png: png)))
         }
         capture.onStopped = { [weak self] error in
             print("Capture stopped: \(error.localizedDescription)")
@@ -1009,8 +948,6 @@ package final class StreamCoordinator {
             let id = ObjectIdentifier(connection)
             // The device's own words, cleaned before the menu, Settings or a log line shows them.
             let name = SafeText.label(stats.device)
-            // Whether it records the stream (#284): shown in the menu and the log, never acted on.
-            let recording = stats.recording == true
             Task { @MainActor in
                 self?.status.update {
                     guard let i = $0.devices.firstIndex(where: { $0.id == id }) else { return }
@@ -1018,14 +955,9 @@ package final class StreamCoordinator {
                     $0.devices[i].fps = stats.fps
                     $0.devices[i].frameAgeMs = stats.frameAgeMs
                     $0.devices[i].rttMs = stats.rttMs
-                    $0.devices[i].recording = recording
                 }
                 // A name come (or changed) with the stats: Sill for Mac's list of the devices that said their screen.
                 self?.publishBudgetDevices()
-                self?.recordingReported(connection, recording)
-                // How long this device waits for a menu (the second's worst round trip; the median
-                // from an older device): a request whose turn comes later is not read.
-                self?.menus.clientStats(connection, rttMs: stats.rttMaxMs ?? stats.rttMs)
             }
         }
         Stats.shared.onTick = { [weak self] counts in
@@ -1107,12 +1039,12 @@ package final class StreamCoordinator {
         }
     }
 
-    /// `preselect` is the optional command-line match; without it nothing streams until a client picks.
-    /// `promptForPermissions: false` (the app) asks for nothing at launch: no Accessibility alert,
+    /// Nothing streams until a device asks for the Desktop (this fork streams no single window, so the CLI's
+    /// window match is gone: docs/steps/2026-12-13-desktop-only.md, "Stage 5"). `promptForPermissions: false` (the app) asks for nothing at launch: no Accessibility alert,
     /// and no window list before Screen Recording is granted, because the first ScreenCaptureKit
     /// call raises the system's Screen Recording alert. That should follow a click in Settings or
     /// a device connecting, not a login.
-    package func start(preselect: String?, promptForPermissions: Bool = true) async {
+    package func start(promptForPermissions: Bool = true) async {
         for line in testHookLines { print(line) }
         if let line = clipboard.testHookLine { print(line) }   // TEST ONLY, and only with one of its variables set
         // TEST ONLY, on a test host with one of SessionLock's variables set.
@@ -1148,25 +1080,18 @@ package final class StreamCoordinator {
         if virtualDisplay { enableVirtualDisplay() }
         // The Virtual Desktop's chosen size: what this Mac's encoder carries of it (part B), once the launch probe is done.
         lookAtVirtualDesktopEncoder()
-        // The Apps list: this Mac's own disk at once; its other volumes too once a device connects
-        // (#370: macOS may ask whether Sill may read one, and nothing is asked at launch), never on a
-        // test host; under the AppKit loop again as they come and go while a device is connected.
-        catalog.start(volumes: !synthetic)
-        if appKitLoop && !synthetic { catalog.watchVolumes() }
+        // The window list's polling (the Virtual Desktop and the stage still read it). No Apps list in this fork, so no
+        // volume is read (docs/steps/2026-12-13-desktop-only.md, "Stage 5").
+        catalog.start()
         // The only startup line Direct Wireless adds, and only when it is on: the default path
         // prints what it always printed.
         if config.directWireless {
             print("Direct wireless connection on: also advertised over peer-to-peer Wi-Fi (AWDL), which takes this Mac's Wi-Fi off its channel for up to ~100 ms twice a second.")
         }
-        if let testMenuLine { print(testMenuLine) }   // TEST ONLY, and only with SILL_TEST_MENU_PID set
         if config.sendAudio { audio.prepare() }       // the codec, loaded before the first chunk needs it
         server.start()
         remote?.apply(config)        // the remote door, when Remote Access is on (or a pairing window opens later)
         if promptForPermissions || CGPreflightScreenCaptureAccess() { await catalog.refreshWindows() }
-        if let match = preselect?.lowercased(),
-           let w = catalog.infos.first(where: { $0.appName.lowercased().contains(match) || $0.title.lowercased().contains(match) }) {
-            await select(.window(w.id), bringForward: true)   // a pick, made on the command line
-        }
     }
 
     // MARK: Settings (the app's menu and Settings window, and devices through .changeSettings, on both hosts)
@@ -1816,14 +1741,21 @@ package final class StreamCoordinator {
         switch message.kind {
         case .selectSource:
             guard let source = Wire.decode(StreamSource.self, from: message.payload) else { return }
-            // A window picked comes forward on the Mac, which closes a view a gesture opened; the
-            // Desktop picked (as a device does before a gesture made over a window) leaves it.
-            if case .window = source { gestureChords.forget() }
+            // This fork streams the Desktop alone (docs/steps/2026-12-13-desktop-only.md, "Stage 5"): a window asked for
+            // (a stock device's switcher, or its request for what it watched before a move) is ignored, and the device
+            // is sent the list again, which lists no window and names what streams, so it shows that (or, with nothing
+            // streaming, asks for the Desktop by itself).
+            if case .window(let id) = source {
+                print("Window \(id) asked for by \(deviceName(connection)): ignored; this Mac streams the Desktop alone.")
+                Stats.shared.bump("pick.window.ignored")
+                let lists = listMessages()
+                if let view = lists.view { server.sendList(view: view, plain: lists.plain, to: connection) } else { server.send(lists.plain, to: connection) }
+                return
+            }
             // The Desktop asked by this device: Sill's own display, if one is made for it, is this device's size.
             if source == .desktop { desktopAsker = ObjectIdentifier(connection) }
-            // A pick from the device's switcher, or the device's own request (StreamClient's window
-            // list: the Desktop at a connection's start or once the Mac stopped it, and after a move
-            // what it watched, the Desktop or a window).
+            // The device's own request (StreamClient's window list: the Desktop at a connection's start or once the
+            // Mac stopped it, and after a move what it watched), or nothing.
             await handlePick(source)
         case .nextDisplay:
             // The Desktop button tapped while the Desktop streams (DesktopDisplays). A synthetic host's
@@ -1831,39 +1763,8 @@ package final class StreamCoordinator {
             guard !synthetic || catalog.testDisplays != nil else { return }
             desktopAsker = ObjectIdentifier(connection)
             await nextDesktopDisplay(askedBy: deviceName(connection))
-        case .windowCommand:
-            // The bar's long-press menu: the window's own traffic lights, pressed through
-            // Accessibility. The staged window's element is already matched; others are looked up.
-            guard let cmd = Wire.decode(WindowCommand.self, from: message.payload) else { return }
-            gestureChords.forget()              // a window's own button: a view a gesture opened is left behind
-            let outcome: WindowSizer.CommandOutcome
-            if virtualDisplay, let p = stage.placement, p.windowID == cmd.id {
-                outcome = WindowSizer.perform(cmd.action, element: p.element)
-            } else if let w = catalog.window(id: cmd.id) {
-                outcome = sizer.perform(cmd.action, on: w)
-            } else {
-                outcome = .refused
-            }
-            print("Window \(cmd.id) \(cmd.action.rawValue): \(outcome.words(for: cmd.action))")
-            Stats.shared.bump("win.\(cmd.action.rawValue)")
-            await catalog.refreshWindows()      // show the result now, not at the next poll
-        case .launchApp:
-            guard let req = Wire.decode(LaunchApp.self, from: message.payload) else { return }
-            // Open Apps on the Virtual Desktop: there, and nothing picked (VirtualDesktopApps.route); else as before.
-            if await launchOnVirtualDesktop(req.bundleID, asker: ObjectIdentifier(connection)) { return }
-            // Launch Services' copy of the app, as always; else the one the Apps list found, such as an
-            // app on another disk Launch Services never registered (#370).
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: req.bundleID)
-                    ?? catalog.installedAppURL(for: req.bundleID) else { return }
-            gestureChords.forget()              // the app comes forward, which closes a view a gesture opened
-            pendingLaunch = req.bundleID
-            let config = NSWorkspace.OpenConfiguration()
-            // The launch itself takes no focus on the Mac. Its first window is then picked for the
-            // device (`windowsChanged`), which in regular mode brings it forward like any pick.
-            config.activates = false
-            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-                if let error { print("Launch failed: \(error.localizedDescription)") }
-            }
+        // Kinds 7 (launchApp) and 15 (windowCommand), 25 (pressMenuItem) and 27 (fetchMenu) never get here: the server
+        // reads and drops them (StreamServer's receive loop; this fork has no Apps list, window buttons or menus).
         case .input:
             guard let event = passed?.event else { return }     // it does not decode, or a release held back
             let device = ObjectIdentifier(connection)
@@ -1883,7 +1784,6 @@ package final class StreamCoordinator {
             // activates and raises nothing either.
             if !synthetic { raiseIfInteracting(event) }
             deliver(event, in: rect, from: device)
-            desktopInputMayActivate(event)
         case .gesture:
             // A three- or four-finger gesture (docs/trackpad-gestures-plan.md §7.4), which the Mac
             // turns into its own shortcut. At most `gesturesPerSecond` a second per connection: a
@@ -2031,11 +1931,6 @@ package final class StreamCoordinator {
             // Exactly one answer, to this device alone: the settings as they now stand, so a
             // refused or ignored field goes back to the Mac's value on the device.
             server.send(settingsMessage(settingsState(for: id, answering: change.token)), to: connection)
-        case .fetchMenu:
-            // The Mac's menus (MenuMirror): no `await` here either; the mirror schedules its reads
-            // and answers this device alone. JSON that does not decode has no token to answer.
-            guard let r = Wire.decode(FetchMenu.self, from: message.payload) else { return }
-            menus.fetch(r, from: connection, who: deviceName(connection))
         case .clipboard:
             // The clipboard (HostClipboard): a subscription, a device's text or image, or its stop. No
             // `await`: it reads and writes the pasteboard at once, and says nothing per copy. A text or an
@@ -2045,12 +1940,6 @@ package final class StreamCoordinator {
             if !clipboard.received(clip, from: connection, who: deviceName(connection), away: routes[sender]?.isAway ?? false) {
                 refusedWhileLocked(.clipboard, message, from: connection)
             }
-        case .pressMenuItem:
-            guard let r = Wire.decode(PressMenuItem.self, from: message.payload) else { return }
-            // One of the Mac's menu items chosen from a device acts as a click on it would, and may
-            // bring a window forward: a view a gesture opened is left behind, as after a click.
-            gestureChords.forget()
-            menus.press(r, from: connection, who: deviceName(connection))
         default:
             break
         }
@@ -2128,7 +2017,7 @@ package final class StreamCoordinator {
 
     /// The gate changed (SessionLock.onChange, hopped here): what the devices are shown follows the reading
     /// as it is now, once per change however many came meanwhile. SessionLock printed its line already.
-    /// Locked: the window list without windows, no thumbnail, icon or installed app, no menus' app, no
+    /// Locked: the window list without windows, no
     /// sound, the clipboard paused, no pointer or cursor shape, and the placeholder in place of what
     /// streamed (`enforceLock`), whose window is remembered; unlocked (after the settle), the catalog
     /// looked at again and what streamed back (`afterUnlock`).
@@ -2160,8 +2049,6 @@ package final class StreamCoordinator {
         guard now != was || view != wasView
               || LockPolicy.reconciles(now, streams: streams, lockedListSent: lockedListSent, offConsoleView: view) else { return }
         let allowed = LockPolicy.allowed(now, offConsoleView: view)
-        let catalogWithheld = catalog.locked
-        catalog.locked = !allowed.windows
         // Locked, or another user on the screen: the Desktop's one stop is the main display, whose lock
         // screen takes the password (DesktopDisplays); the stop a device chose comes back after the unlock.
         // A Desktop on another display moves now (`followDesktopDisplay`, from the catalog's change).
@@ -2171,8 +2058,6 @@ package final class StreamCoordinator {
         cursorShapes.running = active != .none && allowed.pointer
         pointer.setGeometry(pointerGeometry(), fps: fps)     // nothing of the pointer read while locked
         if now.locked {
-            pendingLaunch = nil              // a launch asked for before the lock picks nothing now
-            _ = desktopLaunches.clear()      // nor moves a window onto the Virtual Desktop
             injector.stopRepeating()         // a held key repeats no more
         }
         // Off console (another user, or the login window, on the screen): Sill's own Desktop display goes at once
@@ -2187,13 +2072,8 @@ package final class StreamCoordinator {
         if !now.locked { saidVirtualDesktopKept = false }
         refreshVirtualDesktop()
         lookAtVirtualDesktop()
-        menuTargetChanged()                  // no app's menus while locked, the source's again after
-        audioFollow()                        // and no sound
+        audioFollow()                        // no sound while locked
         broadcastList()                      // the windows go now; they come back once looked at
-        // The off-console view began after a lock (the switch on while off console, or the console's witness
-        // after a note): what the lock withheld of the icons and the installed apps goes now; the catalog takes
-        // every thumbnail again by itself.
-        if now.locked, catalogWithheld, !catalog.locked { sendWithheldAppsAndIcons() }
         if now.locked {
             restore.lockBegan(active: active)    // a window streaming now is what comes back
             await enforceLock()
@@ -2250,9 +2130,7 @@ package final class StreamCoordinator {
         }
     }
 
-    /// Unlocked (SessionLock's settle over): the catalog looked at afresh; the icons and the installed apps
-    /// a locked Mac withheld, and the window list, to every device (the thumbnails follow: the catalog takes
-    /// every one again); then, in place of the placeholder, the window that streamed at the lock, picked
+    /// Unlocked (SessionLock's settle over): the catalog looked at afresh, and the window list to every device; then, in place of the placeholder, the window that streamed at the lock, picked
     /// again as a restart is (nothing comes forward on the Mac), if it is still listed, else the Desktop.
     /// Nothing when something else was picked since. A switch under way is waited for.
     private func afterUnlock() async {
@@ -2269,33 +2147,11 @@ package final class StreamCoordinator {
             }
             return
         }
-        sendWithheldAppsAndIcons()
         broadcastList()
         if let next = restore.afterUnlock(listed: catalog.infos.map(\.id), active: active, placeholder: placeholderStreams,
                                           devices: catalog.clientCount, reading: lockReading) {
             await select(next)
         }
-    }
-
-    /// The icons and the installed apps a locked Mac withheld: all of them to a device that connected while
-    /// it was locked, and to the others what came while it was (WindowCatalog.takeWithheld).
-    private func sendWithheldAppsAndIcons() {
-        let withheld = catalog.takeWithheld()
-        let now = Date().timeIntervalSince1970
-        let apps = StreamMessage(kind: .appList, timestamp: now, isKeyframe: false, payload: Wire.encode(catalog.installedApps))
-        func icon(_ i: (bundleID: String, png: Data)) -> StreamMessage {
-            StreamMessage(kind: .appIcon, timestamp: now, isKeyframe: false, payload: ImageBlob.encodeIcon(bundleID: i.bundleID, png: i.png))
-        }
-        var messages: [(NWConnection, StreamMessage)] = []
-        for (id, connection) in connections {
-            if appsAndIconsSent.insert(id).inserted {
-                messages += catalog.allIcons.map { (connection, icon($0)) } + [(connection, apps)]
-            } else {
-                messages += withheld.icons.map { (connection, icon($0)) }
-                if withheld.apps { messages.append((connection, apps)) }
-            }
-        }
-        if !messages.isEmpty { server.send(each: messages) }
     }
 
     /// What the lock makes of a device's message at `reading` (LockPolicy.decide). Unlocked, nothing is
@@ -2314,14 +2170,6 @@ package final class StreamCoordinator {
             request = .pick(Wire.decode(StreamSource.self, from: message.payload) ?? .none)
         case .nextDisplay:
             request = .nextDisplay
-        case .launchApp:
-            request = .launch
-        case .windowCommand:
-            request = .windowCommand
-        case .fetchMenu:
-            request = Wire.decode(FetchMenu.self, from: message.payload)?.id == nil ? .menuSubscription : .menuRequest
-        case .pressMenuItem:
-            request = .menuRequest
         case .gesture:
             request = .gesture
         case .clipboard:
@@ -2333,20 +2181,12 @@ package final class StreamCoordinator {
         return LockPolicy.decide(request, arrived: arrived, now: now, paired: sessionPaired(id), offConsoleView: lockGate.offConsoleView)
     }
 
-    /// A request the lock refused: counted, a line a minute at most for its kind (the first at once), and
-    /// a menu's fetch or choice answered at once with the menus' note, so the device waits for nothing.
-    /// A pick, a launch, a window's buttons and a gesture are quiet on the device: its list is empty.
+    /// A request the lock refused: counted, a line a minute at most for its kind (the first at once). A pick
+    /// and a gesture are quiet on the device: its list is empty. (No menus to answer in this fork: the server
+    /// drops their kinds before the lock sees them.)
     private func refusedWhileLocked(_ why: LockPolicy.Refusal, _ message: StreamMessage, from connection: NWConnection) {
         Stats.shared.bump(why == .input ? "in.locked" : "lock.refused")
         lockRefusals[why]?.count(why.rawValue)
-        switch message.kind {
-        case .fetchMenu:
-            if let r = Wire.decode(FetchMenu.self, from: message.payload) { menus.refuse(r, from: connection, note: LockPolicy.menuNote) }
-        case .pressMenuItem:
-            if let r = Wire.decode(PressMenuItem.self, from: message.payload) { menus.refuse(r, from: connection, note: LockPolicy.menuNote) }
-        default:
-            break
-        }
     }
 
     private static func isWindow(_ source: StreamSource) -> Bool {
@@ -3175,7 +3015,7 @@ package final class StreamCoordinator {
             stillCapture.start(width: width, height: height)
         } else if let filter {
             capture.onFrame = { pixelBuffer, pts in enc.encode(pixelBuffer, pts: pts) }
-            // This fork: `defaults write me.saffer.sill.mac cursorInPicture -bool true` draws the Mac's own pointer into
+            // This fork: `defaults write com.tosshub.sill.mac cursorInPicture -bool true` draws the Mac's own pointer into
             // the picture, for a device that shows it on an external display and draws no arrow there. Read at each
             // capture start, never changed on a running stream (WindowCapture.start: that wedged it on macOS 27).
             let cursorInPicture = UserDefaults.standard.bool(forKey: "cursorInPicture")
@@ -3310,8 +3150,6 @@ package final class StreamCoordinator {
 
     private func markRevoked(_ id: ObjectIdentifier) {
         guard revoked.insert(id).inserted else { return }
-        // A menu choice or fetch of it still waiting for its turn is neither made nor read.
-        menus.clientRevoked(id)
         // TEST ONLY (SILL_TEST_INPUT_LOG, a synthetic host): where its input stops landing, so a test
         // reads what was posted for it after this line.
         if injector.testLog {
@@ -3761,67 +3599,13 @@ package final class StreamCoordinator {
         captureRestartStarted()          // the test pattern's start cannot fail past here
     }
 
-    // MARK: The Mac's menus (MenuMirror; docs/menu-bar-plan.md §4.5)
-    //
-    // Which app's menus a device is shown: the streamed window's, or on the Desktop the frontmost
-    // app's (never Sill's own: a device's "Quit Sill" would end the host). The mirror hears of a
-    // change only while a device subscribes; with none, `menuTargetChanged` is one comparison.
-
-    /// The app behind the current source, for the menus: nil for nothing streaming and for Sill, and
-    /// while this Mac is locked (LockPolicy: a subscriber's top level is then empty).
-    private func menuTarget() -> MenuMirror.Target? {
-        guard lockAllowed.actsOnWindows else { return nil }      // none in the off-console view either
-        switch active {
-        case .none:
-            return nil
-        case .window(let id):
-            if virtualDisplay, let p = stage.placement, p.windowID == id {
-                return p.pid == WindowCatalog.ownPID ? nil : Self.menuTarget(pid: p.pid, window: id)
-            }
-            guard let app = catalog.window(id: id)?.owningApplication, app.processID != WindowCatalog.ownPID else { return nil }
-            return Self.menuTarget(pid: app.processID, window: id)
-        case .desktop:
-            return desktopMenuTarget()
-        }
-    }
-
-    /// The Desktop's: the frontmost app (AppKit's under its loop, else the owner of the topmost
-    /// window; see `activePID`). A synthetic host has none, but for the TEST ONLY hook's process.
-    private func desktopMenuTarget() -> MenuMirror.Target? {
-        if synthetic {
-            guard let pid = testMenuPID, MenuReader.alive(pid) else { return nil }
-            return Self.menuTarget(pid: pid)
-        }
-        guard let pid = Self.activePID(trustAppKit: appKitLoop), pid != WindowCatalog.ownPID else { return nil }
-        return Self.menuTarget(pid: pid)
-    }
-
-    /// One name for an app whichever source names it (the window list's and AppKit's can differ).
-    private static func menuTarget(pid: pid_t, window: CGWindowID? = nil) -> MenuMirror.Target {
-        let app = NSRunningApplication(processIdentifier: pid)
-        return MenuMirror.Target(pid: pid, app: app?.localizedName ?? "pid \(pid)", bundleID: app?.bundleIdentifier, window: window)
-    }
-
-    /// The source, or the Desktop's frontmost app, may have changed.
-    private func menuTargetChanged() {
-        guard menus.hasSubscribers else { return }
-        menus.setTarget(menuTarget())
-    }
-
-    /// Every catalog poll (2 s) while a device is connected: the menus, and a window streaming in
+    /// Every catalog poll (2 s) while a device is connected: a window streaming in
     /// regular mode that moved onto a display of another scale. That keeps its size in points, so the
     /// list does not change and `windowsChanged` never hears of it, and its capture would go on at the
     /// old display's scale (from a 2x display onto a 1x one at Retina: the window in the top-left
     /// quarter of the picture). Only the scale is compared here, never the size, which a list read
     /// before a fit landed can still give at its old value; a resize is `windowsChanged`'s.
     private func catalogPolled() {
-        menusPolled()
-        // Open Apps on the Virtual Desktop: a waited app listed already but whose window Accessibility did not know yet (or
-        // whose first was a splash) is looked at again at each poll, not only when the list changes.
-        if !desktopLaunches.isEmpty, !switching, !shuttingDown {
-            let listed = Set(catalog.infos.map(\.bundleID))
-            Task { @MainActor in _ = await self.desktopLaunchesLooked(listed) }
-        }
         if !switching, !shuttingDown, case .window(let id) = active, catalog.tabSwaps[id] != nil {
             Task { @MainActor in _ = await self.followTabSwap(for: id) }
             return
@@ -4018,87 +3802,6 @@ package final class StreamCoordinator {
         }
     }
 
-    /// Every catalog poll (2 s) while a device is connected.
-    private func menusPolled() {
-        guard menus.hasSubscribers else { return }
-        if active == .desktop { menuTargetChanged() }
-        menus.catalogPolled()
-    }
-
-    /// A device's click or key on the Desktop can bring another app forward (50–200 ms later): its
-    /// menus are looked at again 0.3 s after, at most once per 0.5 s.
-    private func desktopInputMayActivate(_ event: InputEvent) {
-        guard active == .desktop, menus.hasSubscribers, !menuFrontCheckPending else { return }
-        switch event {
-        case .pointer(let action, _, _): guard action == .leftDown || action == .rightDown else { return }
-        case .key(_, let down, _): guard down else { return }
-        default: return
-        }
-        menuFrontCheckPending = true
-        let wait = max(0.3, menuFrontCheckAt + 0.5 - CFAbsoluteTimeGetCurrent())
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(wait))
-            self.menuFrontCheckPending = false
-            self.menuFrontCheckAt = CFAbsoluteTimeGetCurrent()
-            if self.active == .desktop { self.menuTargetChanged() }
-        }
-    }
-
-    /// Under the AppKit loop (Sill.app, the CLI's --virtual-display), while a device subscribes:
-    /// the Desktop's menus follow an app activated on the Mac at once, not at the next poll.
-    private func watchFrontmostApp(_ on: Bool) {
-        guard appKitLoop else { return }
-        if on, frontmostObserver == nil {
-            frontmostObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, self.active == .desktop else { return }
-                    self.menuTargetChanged()
-                }
-            }
-        } else if !on, let observer = frontmostObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-            frontmostObserver = nil
-        }
-    }
-
-    /// Before a menu of a window source is read or one of its items pressed: its app active and the
-    /// window key, as a click from the device makes them (`raiseIfInteracting`: Accessibility only,
-    /// one activation attempt per 2 s, never Launch Services). An inactive app's states differ (its
-    /// Copy, Close and Minimize read disabled: the probe), and a press must act on the streamed
-    /// window, not another of the app's. No raise: a menu needs the app active, not the window
-    /// uncovered. True when the app is frontmost as this returns. The Desktop's app is frontmost
-    /// already, and a synthetic host's hook is never activated: true at once for both and for
-    /// nothing. During a switch (`active` still names the old source) nothing is activated.
-    private func focusForMenus() async -> Bool {
-        guard case .window(let id) = active else { return true }
-        let staged = virtualDisplay && stage.isStaged
-        guard let pid = staged ? stage.placement?.pid : catalog.window(id: id)?.owningApplication?.processID else { return false }
-        let frontmost = Self.activePID(trustAppKit: appKitLoop) == pid
-        if switching { return frontmost }
-        var answered = true
-        if !frontmost {
-            let now = CFAbsoluteTimeGetCurrent()
-            guard now - lastActivationAt > 2 else { return false }
-            lastActivationAt = now
-            answered = activate(pid: pid)
-        }
-        // An app that let the activation run into its timeout gets no more AX calls from here.
-        guard answered else { return false }
-        if staged, let element = stage.placement?.element {
-            WindowSizer.makeKey(element)
-        } else if let w = catalog.window(id: id), let element = sizer.element(for: w) {
-            WindowSizer.makeKey(element)
-        }
-        if frontmost { return true }
-        let deadline = CFAbsoluteTimeGetCurrent() + Self.activationTimeout
-        while CFAbsoluteTimeGetCurrent() < deadline {
-            if Self.activePID(trustAppKit: appKitLoop) == pid { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return Self.activePID(trustAppKit: appKitLoop) == pid
-    }
-
     /// TEST ONLY: `SILL_TEST_KEYFRAME_IGNORE=<n>`, honoured only by a --synthetic host, with the one
     /// line `start` prints about it. Nothing, and no line, without it.
     static func keyframeIgnoreHook(synthetic: Bool, environment env: [String: String]) -> (count: Int, line: String?) {
@@ -4131,19 +3834,6 @@ package final class StreamCoordinator {
         let store = DisplayMakeGuard.Store.test(folder: URL(fileURLWithPath: raw, isDirectory: true))
         return (store, "Test guard: the guard for #380 keeps its marker and count in \(raw) (SILL_TEST_MAKE_GUARD); "
                     + "\(store.stops) stop\(store.stops == 1 ? "" : "s") in a row\(store.holds ? ": it holds" : "").")
-    }
-
-    /// TEST ONLY: `SILL_TEST_MENU_PID`, honoured only by a --synthetic host (which does not
-    /// advertise), with the one line `start` prints about it. Nothing, and no line, without it.
-    private static func testMenuHook(synthetic: Bool) -> (pid: pid_t?, line: String?) {
-        guard let raw = ProcessInfo.processInfo.environment["SILL_TEST_MENU_PID"] else { return (nil, nil) }
-        let shown = SafeText.label(raw, limit: 32)
-        guard synthetic else { return (nil, "SILL_TEST_MENU_PID=\(shown) ignored: only a --synthetic host takes it.") }
-        guard let pid = pid_t(raw), pid > 0, MenuReader.alive(pid) else {
-            return (nil, "SILL_TEST_MENU_PID=\(shown) ignored: not a running process.")
-        }
-        let name = NSRunningApplication(processIdentifier: pid)?.localizedName.map { SafeText.label($0) } ?? "no app name"
-        return (pid, "Test menus: the test pattern's menus are pid \(pid)'s (\(name)); read and pressed without activating it.")
     }
 
     // MARK: The Mac's sound (AudioPipeline; docs/audio-plan.md §4.7)
@@ -4842,10 +4532,8 @@ package final class StreamCoordinator {
         return true
     }
 
-    /// Forgotten as it goes (removed, or by macOS): what it was, its follow, its rate, its status; an app still waited for to
-    /// go on it (Open Apps on the Virtual Desktop) is waited for no more, one line each.
+    /// Forgotten as it goes (removed, or by macOS): what it was, its follow, its rate, its status.
     private func virtualDesktopGone() {
-        for b in desktopLaunches.clear() { print(VirtualDesktopApps.goneBeforeLine(app: appName(b))) }
         virtualDesktopNow = nil
         desktopFollow = nil
         testVirtualDisplay = nil
@@ -4936,151 +4624,6 @@ package final class StreamCoordinator {
         var access = WindowSizer.DesktopWindows(ax: WindowSizer.AXWindows(sizer: sizer))
         let n = DesktopWindowLedger.bringBack(&desktopBook, area: area, on: &access)
         if let line = DesktopWindowLedger.backLine(n) { print(line) }
-    }
-
-    // MARK: Open Apps on the Virtual Desktop (HostConfig.virtualDesktopApps; VirtualDesktopApps)
-    //
-    // Noah, 2026-11-29: an app picked from a device's Apps list while the stream shows the Virtual Desktop opens there and the
-    // devices stay on it; one open already has its window moved over, and back where it was when the Virtual Desktop goes
-    // (`moveVirtualDesktopWindowsOut`). The rules are VirtualDesktopApps'; here, what the Mac (or a test host) says of an app's
-    // windows, and the moves, through the same Accessibility as the Virtual Desktop's own (WindowSizer.DesktopWindows).
-
-    /// A launch from a device's Apps list (kind 7), on the Virtual Desktop when VirtualDesktopApps.route says so: the app's
-    /// window brought there (or forward, on it already), or the app opened as before and its first window waited for; true
-    /// then, and nothing is picked. False: as before. Without Accessibility, as before too, with one line.
-    private func launchOnVirtualDesktop(_ bundleID: String, asker: ObjectIdentifier) async -> Bool {
-        let route = VirtualDesktopApps.route(appsOn: target.virtualDesktopApps, shown: virtualDesktopShown, exists: virtualDesktopBounds() != nil)
-        // TEST ONLY: a said app picked as before is only said so (no app has its bundle ID: nothing would open anyway).
-        if route == .pick, let a = testApps?.app(bundleID) { print(VirtualDesktopApps.TestApps.asBeforeLine(app: a.name)); return true }
-        guard route == .virtualDesktop else { return false }
-        guard testApps != nil || AXIsProcessTrusted() else {
-            print(VirtualDesktopApps.pickedLine(app: appName(bundleID), why: .noAccessibility))
-            return false
-        }
-        gestureChords.forget()              // the app comes forward, which closes a view a gesture opened
-        pendingLaunch = nil                 // nothing is picked, an earlier launch's window neither
-        desktopLaunches.took(bundleID)      // asked again: waited for afresh below if it still has no window
-        let device = deviceName(id: asker)
-        if await bringToVirtualDesktop(bundleID, device: device) { return true }
-        // Not running, or no standard window on screen: opened as before, without taking focus, its first window waited for.
-        if let t = testApps {
-            // TEST ONLY: nothing opened; its first window said to appear after its seconds, as the catalog would list it.
-            guard let a = t.app(bundleID) else { return true }
-            if a.frame != nil {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(a.after))
-                    guard self.testApps?.appear(bundleID) == true else { return }
-                    _ = await self.desktopLaunchesLooked([bundleID])
-                }
-            }
-        } else {
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) ?? catalog.installedAppURL(for: bundleID)
-            else { return true }
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = false
-            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-                if let error { print("Launch failed: \(error.localizedDescription)") }
-            }
-        }
-        desktopLaunches.ask(bundleID, at: CFAbsoluteTimeGetCurrent(), by: device)
-        print(VirtualDesktopApps.openingLine(app: appName(bundleID), device: device)
-              + (testApps != nil ? " (TEST ONLY: said; nothing opened.)" : ""))
-        let wait = testApps?.wait ?? VirtualDesktopApps.Waits.seconds
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(wait + 0.05))
-            for b in self.desktopLaunches.expire(at: CFAbsoluteTimeGetCurrent(), seconds: wait) {
-                print(VirtualDesktopApps.expiredLine(app: self.appName(b), seconds: wait))
-            }
-        }
-        return true
-    }
-
-    /// A look at the windows while apps wait to go on the Virtual Desktop (`windowsChanged`: the bundle IDs listed now; a test
-    /// host's said window): each with a standard window on screen has it brought over. True when one was picked as before
-    /// instead (the caller's look is then over).
-    private func desktopLaunchesLooked(_ listed: Set<String>) async -> Bool {
-        var picked = false
-        for bundleID in desktopLaunches.bundleIDs where listed.contains(bundleID) {
-            guard let ask = desktopLaunches.asked[bundleID] else { continue }
-            let before = active
-            if await bringToVirtualDesktop(bundleID, device: ask.device), active != before { picked = true }
-        }
-        return picked
-    }
-
-    /// The app's window to the Virtual Desktop now, for `device` (VirtualDesktopApps.choose): on it already, forward there;
-    /// on a real screen, moved over and forward; refused, or in full screen, picked as before. One line each; the app waits
-    /// no more. False, and nothing done, when it has no standard window on screen (not running, a splash, a panel).
-    private func bringToVirtualDesktop(_ bundleID: String, device: String) async -> Bool {
-        guard let vd = virtualDesktopBounds() else { return false }
-        if testApps != nil {   // TEST ONLY: the said windows through the same rules; nothing moved, picked or activated
-            guard let line = testApps?.bring(bundleID, virtualDesktop: vd, screens: catalog.testDisplays?.map(\.frame) ?? [], device: device,
-                                             homes: &desktopHomes) else { return false }
-            desktopLaunches.took(bundleID)
-            print(line)
-            return true
-        }
-        let app = appName(bundleID)
-        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier else { return false }
-        let windows = WindowSizer.appWindows(pid: pid)
-        let screens = WindowSizer.displayFrames()
-        let choice = VirtualDesktopApps.choose(windows.map(\.window), virtualDesktop: vd, among: screens)
-        guard choice != .none else { return false }
-        desktopLaunches.took(bundleID)
-        func appWindow(_ id: CGWindowID) -> WindowSizer.AppWindow? { windows.first { $0.window.id == id } }
-        switch choice {
-        case .there(let id):
-            forward(pid: pid, element: appWindow(id)?.element)
-            print(VirtualDesktopApps.thereLine(app: app, device: device))
-        case .move(let id):
-            guard let w = appWindow(id), let element = w.element else { return false }
-            let area = WindowSizer.visibleArea(around: vd).flatMap { $0.intersects(vd) ? $0 : nil } ?? vd
-            let p = WindowSizer.Placement(windowID: id, pid: pid, element: element, originalFrame: w.window.frame, appName: app, title: "")
-            var access = WindowSizer.DesktopWindows(ax: WindowSizer.AXWindows(sizer: sizer), fullScreenWait: 0)
-            switch VirtualDesktopApps.bring(id, p, virtualDesktop: vd, area: area, screens: screens, on: &access, homes: &desktopHomes) {
-            case .moved(let took):
-                forward(pid: pid, element: element)
-                print(VirtualDesktopApps.movedLine(app: app, from: w.window.frame, to: took,
-                                                   fitted: VirtualDesktopApps.fitted(w.window.frame, to: area), device: device))
-            case .refused:
-                print(VirtualDesktopApps.pickedLine(app: app, why: .refused))
-                await handlePick(.window(id))
-            case .gone:
-                break
-            }
-        case .fullScreen(let id):
-            print(VirtualDesktopApps.pickedLine(app: app, why: .fullScreen))
-            await handlePick(.window(id))
-        case .none:
-            break
-        }
-        return true
-    }
-
-    /// A window on the Virtual Desktop comes forward there for the device that asked: its app made active (Accessibility, as a
-    /// pick's in regular mode), the window raised and made key, so the device's keys go to it: on the Desktop they go to the
-    /// Mac's active app, and nothing else would bring it forward.
-    private func forward(pid: pid_t, element: AXUIElement?) {
-        guard activate(pid: pid), let element else { return }
-        if WindowSizer.raise(element) { Stats.shared.bump("win.raised") }
-        WindowSizer.makeKey(element)
-    }
-
-    /// The Virtual Desktop's bounds in global points while it exists in that role: its display's, or a test host's said stop's
-    /// (`testVirtualDesktopFrame`); nil otherwise.
-    private func virtualDesktopBounds() -> CGRect? {
-        guard displays.exists(.desktop), desktopLife.role == .virtualDesktop else { return nil }
-        if testVirtualDesktop { return testVirtualDesktopFrame() }
-        guard let d = headlessDisplay, d.displayID != 0 else { return nil }
-        return CGDisplayBounds(d.displayID)
-    }
-
-    /// An app's name for a line: the running app's, the Apps list's, a test app's, else its bundle ID.
-    private func appName(_ bundleID: String) -> String {
-        if let a = testApps?.app(bundleID) { return a.name }
-        let name = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.localizedName
-            ?? catalog.installedApps.first { $0.bundleID == bundleID }?.name ?? bundleID
-        return SafeText.label(name, limit: 64)
     }
 
     /// TEST ONLY: the said Virtual Desktop's frame, its test stop's (addTestVirtualStop), and while it goes, after its stop
@@ -5735,16 +5278,8 @@ package final class StreamCoordinator {
     private func windowsChanged(_ infos: [WindowInfo]) async {
         // The pointer's rectangle follows the catalog: the Desktop's display, a window's bounds.
         defer { pointer.setGeometry(pointerGeometry(), fps: fps) }
-        // Locked, with no window streaming: the devices' list has no windows whatever changed, and no
-        // launched app's window is picked (LockPolicy).
+        // Locked, with no window streaming: nothing to follow (LockPolicy).
         if !lockAllowed.windows, !Self.isWindow(active) { return }
-        if let pending = pendingLaunch, let w = infos.first(where: { $0.bundleID == pending }) {
-            pendingLaunch = nil
-            await select(.window(w.id), bringForward: true)   // launched from the device to use it: a pick
-            return
-        }
-        // Open Apps on the Virtual Desktop: an app waited for has a window on screen now (a pick, where it cannot go there).
-        if !desktopLaunches.isEmpty, await desktopLaunchesLooked(Set(infos.map(\.bundleID))) { return }
         if case .window(let id) = active {
             if await followTabSwap(for: id) { return }
             guard let w = infos.first(where: { $0.id == id }) else {
@@ -5933,7 +5468,11 @@ package final class StreamCoordinator {
     }
 
     private func listMessage(offConsoleView: Bool = false) -> StreamMessage {
-        var list = WindowList(macName: macName, windows: catalog.infos, active: active, launchID: launchID,
+        // No window entries (docs/steps/2026-12-13-desktop-only.md, "Stage 5"): this fork streams the Desktop alone, which
+        // rides on `active` and the Desktop's stops below, never on an entry. A stock device reads the empty list as a
+        // locked Mac's (LockPolicy.list sends that already): an empty strip, and with nothing streaming it asks for the
+        // Desktop by itself. The catalog still reads the windows for the Virtual Desktop and the stage.
+        var list = WindowList(macName: macName, windows: [], active: active, launchID: launchID,
                               hostVersion: hostVersion, protocol: SillProtocol.current,
                               gestures: TrackpadGesture.generation, clipboard: clipboard.advertised,
                               pencil: 0)
@@ -5946,9 +5485,9 @@ package final class StreamCoordinator {
         // This host repeats a device's held key (KeyRepeat), so a device sends it a hardware keyboard's
         // characters as keys.
         list.keyRepeat = KeyRepeat.generation
-        // This host shows a device's recording of the stream (#284) in its menu and its log, in every
-        // list (a locked Mac's too: LockPolicy.list keeps it), so the device's Settings can say so.
-        list.recordings = RecordingNotice.generation
+        // No `recordings`: this fork's Mac shows no device's recording of the stream (RecordingNotice is cut,
+        // "Stage 5"), so it says nothing, as a host from before #284; a stock device's Settings then say this Mac
+        // won't show its recording, which is so.
         // The Desktop's stops (DesktopDisplays), with two or more: a device's button reads "Desktop 2" and
         // steps with kind 47, and VoiceOver names the stop. None from a synthetic host, whose Desktop is the
         // test pattern, but under SILL_TEST_DISPLAYS; none while locked or off console (LockPolicy.list).
@@ -5978,13 +5517,13 @@ package final class StreamCoordinator {
 
     private func sendCatalog(to connection: NWConnection) {
         let now = Date().timeIntervalSince1970
-        // One reading for the whole catalog (the server's gate withholds the icons and apps anyway if the
-        // Mac locks before they go).
-        let shows = lockAllowed.appsAndIcons
-        if shows {
-            print("Catalog → \(connection.endpoint): \(catalog.infos.count) windows, \(catalog.allIcons.count) icons, \(catalog.installedApps.count) apps")
+        // The window list (no window entries in this fork), the settings and kind 18: no thumbnails, icons or installed
+        // apps (kinds 3, 4 and 5), which only a device's window strip and Apps list showed
+        // (docs/steps/2026-12-13-desktop-only.md, "Stage 5").
+        if lockAllowed.windows {
+            print("Catalog → \(connection.endpoint): the Desktop")
         } else {
-            print("Catalog → \(connection.endpoint): no windows, icons or apps (this Mac is locked)")
+            print("Catalog → \(connection.endpoint): the Desktop (this Mac is locked)")
         }
         let lists = listMessages()
         if let view = lists.view { server.sendList(view: view, plain: lists.plain, to: connection) } else { server.send(lists.plain, to: connection) }
@@ -6000,18 +5539,6 @@ package final class StreamCoordinator {
         // Who this Mac is and how to reach it from afar (kind 18, signed), on both doors, only from
         // a host with an identity. An older device skips it too.
         if let info = remote?.macInfoMessage() { server.send(info, to: connection) }
-        // The icons and the installed apps say what runs and what is installed: none while this Mac is
-        // locked (LockPolicy); a device that connected then gets them at the unlock
-        // (`sendWithheldAppsAndIcons`).
-        if shows {
-            appsAndIconsSent.insert(id)
-            for (id, png) in catalog.allIcons {
-                server.send(StreamMessage(kind: .appIcon, timestamp: now, isKeyframe: false,
-                                          payload: ImageBlob.encodeIcon(bundleID: id, png: png)), to: connection)
-            }
-            server.send(StreamMessage(kind: .appList, timestamp: now, isKeyframe: false,
-                                      payload: Wire.encode(catalog.installedApps)), to: connection)
-        }
         // The cursor's shape says what is under it: none while locked (the gate withholds it too).
         if lockAllowed.pointer, let shape = cursorShapes.current {
             server.send(StreamMessage(kind: .cursorShape, timestamp: now, isKeyframe: false, payload: shape), to: connection)
@@ -6137,20 +5664,6 @@ package final class StreamCoordinator {
     /// "iPad (iPad14,1)" once the device has sent its stats, its address until then.
     private func deviceName(_ connection: NWConnection) -> String {
         status.snapshot.devices.first { $0.id == ObjectIdentifier(connection) }?.name ?? "\(connection.endpoint)"
-    }
-
-    /// A device's report of whether it records the stream (`ClientStats.recording`, #284): its line in the
-    /// log when that changes, at most one per connection every `RecordingNotice.lineSpacing` (the changes
-    /// in between counted in the next). Only for a device still connected: a report handled after its
-    /// connection closed starts nothing.
-    private func recordingReported(_ connection: NWConnection, _ recording: Bool) {
-        let id = ObjectIdentifier(connection)
-        guard status.snapshot.devices.contains(where: { $0.id == id }) else { return }
-        var lines = recordingLines[id] ?? RecordingNotice.Lines()
-        if let line = lines.report(recording: recording, at: ProcessInfo.processInfo.systemUptime) {
-            print(RecordingNotice.text(line, device: deviceName(connection)))
-        }
-        recordingLines[id] = lines
     }
 }
 

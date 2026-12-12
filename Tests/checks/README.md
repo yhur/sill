@@ -55,8 +55,7 @@ shared runner. `dmg-layout` was written for the `mac-dmg` branch, after its revi
 expectations are those of a Finder-made image's `.DS_Store` (an installer image of 2023, which is
 not in the repository), and its run reads make-dmg.sh's layout by sourcing the script, which then
 only defines its functions. `menus` and `menu-state` were written for `menu-bar-mirror` (the plan's
-H3); the menu reader and mirror, which need Accessibility and an app to read, are checked against a
-fixture app by `Scripts/menu-check/run.sh`, outside CI. `asc` came from the nightly's harness of
+H3); both, the menu reader and mirror and their fixture app, are cut from the desktop-only fork. `asc` came from the nightly's harness of
 2026-10-29 (PR #246, kept outside the repository until the What to Test fix of 2026-11-09): its 114
 checks and 23 mutants as they were but for paths, the review's extra checks, What to Test's cases and
 13 mutants, the sandbox, and a stand-in that no longer looks up 127.0.0.1's name when it binds (35 s on

@@ -142,15 +142,13 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   a device's pick of a listed window drops one held for it), keeps each
   connection's route (home or the remote door's: kind 21 only
   from near the Mac, Direct Wireless never from away), sends kind 18 with the
-  catalog, says goodbye (kind 22) at quit, sends the streamed app's menus to
-  the devices that ask (`MenuMirror`; a window source's app made active and
-  its window key first, as a click does: `focusForMenus`), answers a device's
+  catalog, says goodbye (kind 22) at quit, answers a device's
   keyframe request (kind 44) with `HEVCEncoder.requestKeyframe`, at most one a
   second per connection, never a restart (a synthetic host ignores the first n
   with the TEST ONLY SILL_TEST_KEYFRAME_IGNORE=<n>, as a Mac from before kind 44
-  ignores every one), shows a device recording the stream (#284: its
-  `ClientStats.recording` into its `HostStatus` device, the log's lines by
-  `RecordingNotice`, `recordings` in every window list), and writes `HostStatus`),
+  ignores every one), and writes `HostStatus`; in this fork (docs/steps/2026-12-13-desktop-only.md,
+  "Stage 5") it lists no window, ignores a device's pick of one, sends no thumbnail, icon or app list,
+  and no menus: StreamServer drops kinds 7, 15, 25 and 27),
   `HostConfig` (the knobs: maxFPS, captureScale, bitrate per 60 fps, the
   away pair awayBitrate and awayCaptureScale, prioritizeSpeed, virtualDisplay,
   directWireless, remoteAccess, remotePort, internetAccess, requirePairing,
@@ -187,13 +185,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   log file, opened for appending so that two Sills at once, as at an update's hand-over, each keep their
   lines, and written at its path again once another Sill moved it aside or it was deleted;
   `Tests/checks/host-log`),
-  `WindowCatalog` (polls windows and thumbnails only while a client is
-  connected; icons; installed apps in the background, in two looks on a queue
-  of their own, this Mac's own disk at once and its other volumes too once a
-  device connects (`lookAtVolumesIfDue`; never on a test host), again when they
-  changed (at a device's arrival, and in Sill.app 2 s after a mount while one
-  is connected), each app's path kept for a launch Launch Services cannot
-  place, #370; when its last look
+  `WindowCatalog` (polls windows only while a client is connected; no thumbnails, icons or
+  installed apps in this fork, "Stage 5"; when its last look
   landed, `lookAge`; the Desktop's stops from that look, `desktopCandidates`,
   the one shown, `display` and `desktopDisplayID`, the choice a device stepped
   to and its span, `mainOnly` while locked, `mainDisplay` for the sound;
@@ -211,21 +204,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   and macOS's native tab switches, #366: a window gone and a new one of its
   app at its frame, ±2 pt, `tabSwaps`, the new tab in its tile's slot,
   `orderedIDs`, and the switches still to follow, `mergedSwaps`;
-  pure, `Tests/checks/catalog-windows`), `InstalledApps`
-  (where those are found: each applications folder and the folders inside it,
-  at any depth (#135's), never inside a bundle, another package or a
-  framework, and never walking into a link or a Finder alias inside a scanned
-  folder (one given that is itself a link is followed), #76; a link or an alias
-  that points at an app lists that app, where it points read from it before
-  anything is resolved and an alias resolved without UI or mounting; the Mac's
-  other volumes, #370: the Applications folder at the top of each volume of
-  one's own, mounted directly in /Volumes, no dot name, local, writable, shown
-  in Finder, no APFS role, no macOS of its own and the folder no link, from the
-  kernel's mount table and the I/O Registry; `Reach`, which volumes a look
-  reads, and the first look none of the home folder but its Applications
-  folder (Downloads, iCloud Drive: macOS may ask); `secondLookDue`, when the look with the volumes runs: while a device
-  is connected, so macOS's question about a removable volume never comes at
-  launch, and only when they changed; pure, `Tests/checks/installed-apps`),
+  pure, `Tests/checks/catalog-windows`),
   `WindowCapture` (ScreenCaptureKit; its line names the scale it captures at;
   a start and a stop waited for at most 5 and 3 s, a stop during a start failing
   that start, no frame of a stream given up on used), `CaptureRestart` (when
@@ -409,9 +388,9 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `Tests/checks/virtual-desktop`), `VirtualDesktopApps` (Open Apps on the Virtual Desktop, 2026-11-29: where a launch
   from a device's Apps list goes, `route`; which of the app's windows comes, `choose`; where, `placed`; its way over,
   `bring`, and back where it was as the Virtual Desktop goes, `Homes`, `goHome`, `moveAllOut`; the wait for a first window,
-  `Waits`; the lines; TEST ONLY `TestApps` and `Said`, SILL_TEST_VD_APPS; pure, `Tests/checks/vd-apps`) and
-  `AppWindows.swift` (an app's windows on screen front to back, each with what Accessibility says of it, for `choose`;
-  an extension of WindowSizer); the coordinator drives them (StreamCoordinator.swift's "The Virtual
+  `Waits`; the lines; TEST ONLY `TestApps` and `Said`, SILL_TEST_VD_APPS; pure, `Tests/checks/vd-apps`; in this fork
+  only `moveAllOut` and the test host's said windows are driven: the launch from the Apps list is cut, "Stage 5");
+  the coordinator drives them (StreamCoordinator.swift's "The Virtual
   Desktop": its stop, its make and removal through SillDisplays, its windows, following its device in
   place (`followVirtualDesktopInPlace`, `driveInPlace`; the device it is for kept as devices come and go,
   `adoptVirtualDesktopDevice`), the roles changing hands, kind 16's `virtualDesktopState`, Quit),
@@ -475,17 +454,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   acts: Sill.app itself alone), `PrivacyLock` (main actor: the rule's state and tick,
   each departure told before its count, the status) and `ScreenLocker`
   (SACLockScreenImmediate and `pmset displaysleepnow` on `sill.privacy.lock` in Sill.app
-  itself; the dry run anywhere else), `RecordingNotice` (#284,
-  docs/recording-plan.md: a device recording the stream, as the Mac says it;
-  `generation`, said in every window list as `recordings`, a locked Mac's too;
-  each connection's log lines from its device's `ClientStats.recording`,
-  "Recording: ‹device› started recording the stream." and its stop, at most one
-  every 10 s with the changes in between counted in the next, and "left while
-  recording" as the connection closes; a courtesy the host acts on nothing for;
-  pure, `Tests/checks/recording-notice`; the menu's words are StatusText's:
-  the headline's subtitle "‹iPad› is recording the stream." and the device's row
-  starting "Recording · ", the bare app's preview samples `recording` and
-  `recording-two`), `StillCapture` (SyntheticCapture.swift:
+  itself; the dry run anywhere else), `StillCapture` (SyntheticCapture.swift:
   a locked Mac's placeholder, one black frame, no ScreenCaptureKit), `TestHooks` (the door and pairing hooks a host that
   is not a test host ignores, one line each), `AskLimits` (PairingWindow.swift:
   one device-opened window at a time, three in 10 minutes, the quiet after
@@ -498,25 +467,6 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   words and log lines; pure, checked with swiftc; the gate itself, which runs
   only above "0", is StreamServer's, with the TEST ONLY
   SILL_TEST_MIN_DEVICE_VERSION and SILL_TEST_GOODBYE).
-  The Mac's menus (docs/menu-bar-plan.md): `MenuFormat` (a shortcut as the
-  Mac draws it, "⇧⌘S", "fn ⌃F"; an item and a top-level menu as sent; pure),
-  `MenuPolicy` (`MenuPath`, the ids; `MenuCache`, a menu's read kept 1 s,
-  answering only under the title it was read under; `ShownTitle`;
-  `RequestRate`; `RequestDeadline`, when a request can no longer be answered
-  in time for its device; `SubmenuRecord`, the submenus a version has read at
-  their places; `PressDecision`, only a leaf whose title now is the one shown;
-  `TopLevel`; the refusals' words and log lines; pure; both checked by
-  `Tests/checks/menus`), `MenuReader` (every Accessibility call for menus, on
-  its own queue `sill.menus`: the top level, one menu's items under the title
-  shown, walks checked against the version's record, a press; a 1 s timeout
-  per element, 1.5 s a menu, and no item begun that would end past the
-  request's deadline), `MenuMirror` (main actor: the target, the version, the
-  subscribers (only they are served), one request at a time with its
-  deadline, the cache and the kept elements; a cut-off device's waiting
-  requests neither read nor made, `clientRevoked`; the TEST ONLY
-  SILL_TEST_MENU_PID, honoured only by a synthetic host, makes a process's
-  menus the test pattern's) and `MenuSelfTest` (`--menu-selftest[=APP]`,
-  read-only).
   The Mac's pointer: `PointerControl` (who moves it, the Mac or the device
   whose input the host read last, with the settle for Sill's own motion; the
   fraction kind 26 carries; pure, `Tests/checks/pointer-control`) and
@@ -872,21 +822,6 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   SILL_TEST_MENU_PID in its own environment (against any other host they
   would open and choose the menus of whatever app is in front); every
   argument is checked before it connects, and a bad one exits 2).
-  `Scripts/menufixture.swift` (TEST ONLY) is the menu gates' app: an AppKit
-  menu bar of known menus (Probe's marks, shortcuts, a disabled item, a
-  retitled one, a slow action, Deep three levels, 300 and 600 items), the
-  prohibited policy so it can never take the front, its windows off every
-  display (the label's, and Slow Close, whose close holds its main thread 4 s
-  and keeps it open, as a close asking about unsaved changes does), every
-  delegate call and action logged (an action also as "PRESS
-  'item' in 'menu'"), SIGUSR1 and SIGUSR2 giving Probe › Rebuilt a new NSMenu,
-  SIGHUP inserting an item at the top of Probe in place and SIGALRM giving
-  Probe a new NSMenu; `menufixture label PID` reads its label over
-  Accessibility. `Scripts/menu-check/run.sh` runs the real MenuReader and
-  MenuMirror against it with no host and no encoder (safe while Sill.app
-  streams; it needs Accessibility for whatever runs it, and an unlocked screen),
-  and its `close` step WindowSizer's Close (with WindowRestore.swift, which
-  WindowSizer needs since #75) against Slow Close: back within 1 s, as no answer.
   `Scripts/audio/` is the
   encoder-free sound harness (docs/audio-plan.md H5, H6, H8): `build.sh` makes
   `.build/audio/host` (the working tree's StreamServer and the sound's host
@@ -977,12 +912,6 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   its screen, pixel for pixel upright and on its side, and on a host whose said display refuses a short side, the
   make's and a follow's fall back to the size that works; a size of the person's own, held to an encoder said to take
   no more than 4096 pixels and to an iPhone SE's budget, and the CLI's refusal over the ceiling), a verdict per rule.
-  `Scripts/desktop-check/apps.py OUT` (TEST ONLY; Open Apps on the Virtual Desktop, 2026-11-29) runs it on three test
-  hosts with SILL_TEST_VD_APPS' said apps (nothing opened, moved, picked or activated; under a minute each): a launch from
-  the Apps list on the Virtual Desktop, opened there or moved over and made to fit, refused or in full screen picked as
-  before, on it already, a window that never comes; nothing picked; another stop picks as before; back where they were
-  as it goes, back on it as it returns; the CLI's `--no-virtual-desktop-apps`; the switch from a paired device and an
-  unpaired one; it imports live.py's host and client.
   `Scripts/privacy-check/live.py OUT [case…|all]` (TEST ONLY;
   docs/privacy-mode-plan.md, part 1) runs Lock this Mac when the last device leaves on
   synthetic test hosts on loopback (each under 60 s, the lock a dry run): the wait,

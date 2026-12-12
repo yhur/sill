@@ -532,11 +532,8 @@ private struct VirtualDisplayPane: View {
     var body: some View {
         let snapshot = previewStatus ?? model.coordinator?.status.snapshot ?? HostStatusSnapshot()
         Form {
-            Section {
-                Toggle("Stream from a virtual display", isOn: $settings.config.virtualDisplay)
-            } footer: {
-                Footnote("Sill moves the window you pick onto an invisible display made for your device, so it keeps updating when other windows cover it and text is drawn at your device’s scale. The window leaves this screen while it streams and comes back when you stop streaming or quit Sill.")
-            }
+            // No Stream from a virtual display: it staged a picked window, and this fork streams the Desktop alone
+            // (docs/steps/2026-12-13-desktop-only.md, "Stage 5").
             Section {
                 LabeledContent("Status") {
                     HStack(spacing: 8) {
@@ -557,11 +554,6 @@ private struct VirtualDisplayPane: View {
                             }
                             .disabled(retrying || model.coordinator == nil)
                         }
-                    }
-                }
-                if settings.config.virtualDisplay, let failure = snapshot.lastStageFailure {
-                    LabeledContent("Last window") {
-                        Text("Streamed where it is: \(failure)").multilineTextAlignment(.trailing)
                     }
                 }
             } footer: {
@@ -667,8 +659,8 @@ struct VirtualDesktopSection: View {
     var body: some View {
         Section {
             Toggle(VirtualDesktopWords.macSwitch, isOn: $on)
-            Toggle(VirtualDesktopWords.appsMacSwitch, isOn: $apps)
-                .disabled(!on)
+            // No Open apps on the Virtual Desktop: a device's Apps list is cut from this fork (docs/steps/2026-12-13-desktop-only.md,
+            // "Stage 5"); `apps` stays a binding, unshown.
             Picker(VirtualDesktopWords.waitMacPicker, selection: $wait) {
                 ForEach(HostConfig.VirtualDesktopWait.allCases, id: \.self) { choice in
                     Text(VirtualDesktopWords.waitChoice(seconds: choice.rawValue)).tag(choice)
@@ -705,7 +697,6 @@ struct VirtualDesktopSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Footnote(VirtualDesktopWords.macFootnote(seconds: wait.rawValue))
-                Footnote(VirtualDesktopWords.appsMacFootnote)
                 Footnote(VirtualDesktopWords.pickersFootnote)
                 if !customOpen, Self.wide(size) { Footnote(VirtualDesktopWords.wideFootnote) }
             }
@@ -876,10 +867,8 @@ private struct PermissionsPane: View {
                         permissions.requestSystemAudio()
                     }
                 }
-                // AGENT-RULES rule 16: Removable Volumes, for the Apps list's external drives (#370) and a files folder on one (#391).
-                RemovableVolumesRow(access: permissions.removableVolumes) {
-                    permissions.openPrivacyPane(RemovableVolumesPermission.anchor)
-                }
+                // No Removable Volumes row: the Apps list's external drives (#370) and a files folder on one (#391) are both
+                // cut from this fork, so Sill reads no removable volume (docs/steps/2026-12-13-desktop-only.md, "Stage 5").
             } footer: {
                 Footnote("Access belongs to Sill itself. Access you gave Terminal for the SillHost command-line tool doesn’t carry over.")
             }

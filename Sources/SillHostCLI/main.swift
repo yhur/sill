@@ -13,9 +13,8 @@ setvbuf(stdout, nil, _IOLBF, 0)
 // `HostConfig.app`. Change, rebuild, measure.
 var config = HostConfig.standard
 
-// Optional. Streams the first window whose app name or title matches, before any client asks.
-// Normally left off: the client picks a window from its bar.
-let preselect = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") }
+// No window match: this fork streams the Desktop alone, which a device asks for itself
+// (docs/steps/2026-12-13-desktop-only.md, "Stage 5"). A bare argument is ignored.
 
 // `SillHost --synthetic`: the Desktop source streams a moving test pattern instead of the screen,
 // so the encoder, its software fallback and the network can be checked without Screen Recording.
@@ -210,13 +209,6 @@ if let flag = virtualDesktopFlag {
 // The AppKit loop: the virtual display's, and the Virtual Desktop's.
 let appKitLoop = virtualDisplay || virtualDesktopFlag != nil
 
-// `SillHost --no-virtual-desktop-apps`: an app picked from a device's Apps list while it shows the Virtual Desktop is picked
-// as before (its window streams alone) for this run (HostConfig.virtualDesktopApps, VirtualDesktopApps). On by default, as
-// in Sill.app (Settings › Displays, under the Virtual Desktop's switch): such an app opens on the Virtual Desktop and the
-// devices stay there. A paired device can turn it off and on for the run. Without it the output is as it was.
-let noVirtualDesktopApps = CommandLine.arguments.contains("--no-virtual-desktop-apps")
-if noVirtualDesktopApps { config.virtualDesktopApps = false }
-
 // `SillHost --virtual-desktop-wait=5|30`: how long the Virtual Desktop stays once no device shows it, for this run
 // (HostConfig.virtualDesktopWait, VirtualDesktopLife's grace): 5 s by default, as in Sill.app (Settings › Displays, Keep it
 // after no device shows it; Noah, 2026-11-29), or 30 s. A test host's SILL_TEST_VD_GRACE still wins over it. A value it
@@ -292,14 +284,6 @@ if CommandLine.arguments.contains("--encoder-selftest") {
     EncoderSelfTest.run()
 }
 
-// `SillHost --menu-selftest[=APP]`: the menus a device would be sent for APP (a pid, or the start of
-// a running app's name; the frontmost app without it), one level deep, with each read's time. Read-
-// only: nothing is activated or pressed, though each menu read makes the app validate that menu.
-// The "=" is needed: a bare argument is the window match above. Exits 0, or 1 when nothing was read.
-if let app = MenuSelfTest.requested(in: CommandLine.arguments) {
-    MenuSelfTest.run(app: app)
-}
-
 // ScreenCaptureKit talks to the window server through CoreGraphics, which must be
 // initialized on the main thread before any other thread touches it. In a CLI tool
 // nothing does that for us, so prime it here and keep stream setup on the main actor.
@@ -324,7 +308,7 @@ func startHost() {
             let c = try StreamCoordinator(config: config, synthetic: synthetic, appKitLoop: appKitLoop, remote: remote,
                                           homePairing: pairingFlag, testHooks: true)
             coordinator = c
-            await c.start(preselect: preselect)
+            await c.start()
             if remote != nil, internetFlag {
                 print("Internet access on for this run: the remote door also admits paired devices from outside this Mac's networks and VPNs.")
             }
@@ -336,9 +320,6 @@ func startHost() {
                 print("Virtual Desktop on for this run (Resolution: \(VirtualDesktopSize.words(config.virtualDesktopSize)), Refresh Rate: "
                       + "\(VirtualDesktopSize.rateWords(config.virtualDesktopHz))): the Desktop's last stop, made while a device shows it; "
                       + "Ctrl-C moves its windows off it.")
-            }
-            if noVirtualDesktopApps {
-                print("Open apps on the Virtual Desktop off for this run: an app picked from a device's Apps list is picked as before, its window streaming alone.")
             }
             print("\(c.windowCount) windows on screen. Advertising _sill._tcp on the local network.")
             if c.active == .none { print("Nothing is streaming yet: pick a window from the iOS app. Ctrl-C to stop.") }

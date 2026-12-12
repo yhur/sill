@@ -199,7 +199,7 @@ final class StreamServer {
     /// A connected home client's link changed with its connection's path. Only reported, never
     /// acted on: the menu card shows it. Called on the network queue.
     var onClientRouteChanged: ((NWConnection, ClientLink.Route?) -> Void)?
-    /// A message from a client (selectSource, launchApp), with the lock's reading as it arrived (the
+    /// A message from a client (selectSource, input), with the lock's reading as it arrived (the
     /// gate's, LockPolicy.restrictive). Called on the network queue.
     var onMessage: ((StreamMessage, NWConnection, LockPolicy.Reading) -> Void)?
     /// A locked Mac (LockPolicy, docs/locked-mac-plan.md): SessionLock's gate, set before `start()`. From
@@ -207,10 +207,6 @@ final class StreamServer {
     /// icon, app list, sound, clipboard, pointer or cursor shape (`LockPolicy.withheld`), whatever the main
     /// actor is doing; and the Mac's pointer is not even read. The default never locks (the harnesses).
     var lockGate = LockGate()
-    /// An icon or the installed apps the gate withheld: a send that left the coordinator just before the
-    /// Mac read locked. The connection it was for, nil for a broadcast's (every device): the unlock sends
-    /// that device every icon and the apps again. Called on the network queue.
-    var onCatalogWithheld: ((ObjectIdentifier?) -> Void)?
     /// A client fell behind and lost a delta frame; the encoder should produce a keyframe now
     /// rather than in up to 4 s. Called on the network queue.
     var onKeyframeNeeded: (() -> Void)?
@@ -1599,11 +1595,10 @@ final class StreamServer {
         }
     }
 
-    /// A message the gate withheld (LockPolicy): counted, and an icon's or the apps' reported
-    /// (`onCatalogWithheld`). On the network queue.
+    /// A message the gate withheld (LockPolicy): counted. (No icons or app list in this fork, so nothing to
+    /// send again at the unlock.) On the network queue.
     private func withheld(_ kind: StreamMessageKind, for id: ObjectIdentifier?) {
         Stats.shared.bump("lock.withheld")
-        if kind == .appIcon || kind == .appList { onCatalogWithheld?(id) }
     }
 
     /// Client → host messages share the same framing. Small and rare, so read them one at a time.
@@ -1709,6 +1704,12 @@ final class StreamServer {
                 } else if header.kind == .pen {
                     // An Apple Pencil as a pen (kind 45) is cut from this fork: its lists say `pencil` 0, so a
                     // device sends its Pencil as kind 8, the mouse; a kind 45 that comes anyway is ignored.
+                } else if header.kind == .launchApp || header.kind == .windowCommand
+                            || header.kind == .fetchMenu || header.kind == .pressMenuItem {
+                    // A device's Apps list (kind 7), a window's buttons (kind 15) and the Mac's menus (kinds 25 and
+                    // 27) are cut from this fork (docs/steps/2026-12-13-desktop-only.md, "Stage 5"): read and dropped,
+                    // so none acts, wakes the display or counts as someone at the device. Its lists name no window and
+                    // no app, so a stock device has nothing to send them for; a stock device's Menus wait unanswered.
                 } else {
                     self.onMessage?(StreamMessage(kind: header.kind, timestamp: header.timestamp, isKeyframe: header.isKeyframe, payload: payload), c, arrived)
                 }
