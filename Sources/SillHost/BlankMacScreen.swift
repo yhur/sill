@@ -17,7 +17,7 @@ import StreamProtocol
 ///   (VirtualDesktopApps.bring, which keeps each one's frame in `Homes`; `brings` says which), then every display is
 ///   shifted by the same amount so the Virtual Desktop sits at 0,0 (`origins`): the arrangement kept, the menu bar and
 ///   new windows on it. Moved before the shift, so the homes are in the coordinates the arrangement goes back to.
-///   CGCompleteDisplayConfiguration's `.forAppOnly`: macOS undoes it when Sill's process ends, however it ends.
+///   CGCompleteDisplayConfiguration's `.forSession` (macOS refused `.forAppOnly` with 1006): a Sill that ends takes its virtual display with it, and macOS makes a real screen main again.
 /// - **The end** (`step`'s `.end`, and every removal of the Virtual Desktop, Quit included): the main display back first
 ///   (`mainBack`: the one that was main if it is still a screen, else the first screen; `origins` again), so the
 ///   coordinates are the homes' again, then the windows out (VirtualDesktopApps.moveAllOut: each brought one to its home,

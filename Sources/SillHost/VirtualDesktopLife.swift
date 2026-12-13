@@ -30,7 +30,7 @@ import Foundation
 ///   itself** (`mainWanted`: this fork's Blank Mac screen, BlankMacScreen, docs/steps/2026-12-13-desktop-only.md): then it
 ///   is kept as any other Virtual Desktop. The rule guarded against #357, a picked window streaming black from the stage
 ///   while Sill's display had become main by accident; this fork streams no window (no stage, desktop-only stage 5), and
-///   a main display Sill chose is put back by Sill (and by macOS when Sill ends: `.forAppOnly`).
+///   a main display Sill chose is put back by Sill (and by macOS when Sill ends, as its virtual display goes: `.forSession`).
 /// - **The roles change hands without a second display**: the last real screen goes while it exists, and it is the
 ///   headless one (macOS makes it main); a real screen comes back while a device shows it with the switch on and it is
 ///   not the main display, and it is the Virtual Desktop again; otherwise the headless release (Watch's).

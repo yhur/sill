@@ -4556,7 +4556,7 @@ package final class StreamCoordinator {
     // While a device streams the Virtual Desktop, it is this Mac's main display, with the windows of the real screens on it,
     // and the real screens are black (the darkening's windows, PrivacyScreen; DarkenPolicy rule 13 covers real screens
     // alone). The arrangement goes back before the Virtual Desktop goes (`takeVirtualDesktopAway`, Quit, macOS's removal),
-    // and macOS undoes it itself when Sill's process ends (`.forAppOnly`). Main actor, as every display of Sill's.
+    // and a Sill that ends takes its virtual display with it, so macOS makes a real screen main again (`.forSession`). Main actor, as every display of Sill's.
 
     /// The Virtual Desktop and darkening both on (BlankMacScreen.on).
     private var blankOn: Bool { Self.blankOn(config) }
@@ -4695,7 +4695,7 @@ package final class StreamCoordinator {
         }
     }
 
-    /// One reconfiguration of the displays' origins, without the fade, for this process only (`.forAppOnly`: macOS puts
+    /// One reconfiguration of the displays' origins, without the fade, for the login session (`.forSession`; it was `.forAppOnly`, which macOS refused: macOS puts
     /// the arrangement back when Sill's process ends, a crash or a kill included). The error, `.success` when done.
     private static func configureOrigins(_ origins: [UInt32: CGPoint]) -> CGError {
         var config: CGDisplayConfigRef?
@@ -4706,7 +4706,12 @@ package final class StreamCoordinator {
             err = CGConfigureDisplayOrigin(config, id, Int32(p.x.rounded()), Int32(p.y.rounded()))
             if err != .success { _ = CGCancelDisplayConfiguration(config); return err }
         }
-        return CGCompleteDisplayConfiguration(config, .forAppOnly)
+        // `.forSession`, not `.forAppOnly`: macOS answered every `.forAppOnly` arrangement with error 1006 (not
+        // implemented) on 2026-12-13, so the Virtual Desktop never became main and new windows opened on the blacked-out
+        // built-in screen. The session's end puts the old main display back (`endBlank`), and a Sill that crashes takes
+        // its virtual display with it, so macOS picks a real screen as main again by itself.
+        err = CGCompleteDisplayConfiguration(config, .forSession)
+        return err
     }
 
     /// A display's name for the log (NSScreen's, cleaned), else "display 3".

@@ -15,7 +15,7 @@
 // Desktop, the shift, a window opened meanwhile, the shift back, out: each brought window at its home exactly, the new one
 // on a real screen) and 2,000 random ones; VirtualDesktopLife's never-main rule set aside only while Sill made it main;
 // the lines; this fork's defaults (HostConfig.app, `standard` unchanged); and the coordinator's wiring read as text (the
-// main display back before the windows go out, at a removal and at Quit; `.forAppOnly`; the first stop at a pick of the
+// main display back before the windows go out, at a removal and at Quit; `.forSession` (macOS refuses `.forAppOnly`); the first stop at a pick of the
 // Desktop; the arrangement's look after a make; the sound on a real screen).
 import CoreGraphics
 import Foundation
@@ -278,7 +278,7 @@ check(before("endBlank(", "moveVirtualDesktopWindowsOut(", in: coordinator, afte
       "Quit: the main display back before the windows go out")
 check(before("endBlank(", "displays.remove(.desktop)", in: coordinator, after: "private func removeHeadlessDisplay("),
       "the headless display's removal: the main display back first")
-check(coordinator.contains("CGCompleteDisplayConfiguration(config, .forAppOnly)"), "the arrangement is the process's alone (.forAppOnly)")
+check(coordinator.contains("CGCompleteDisplayConfiguration(config, .forSession)"), "the arrangement lasts the login session at most (.forSession: .forAppOnly answered 1006)")
 check(!coordinator.contains(".permanently)"), "never a permanent display configuration")
 check(coordinator.contains("BlankMacScreen.firstStop(on: blankOn, chosen: catalog.desktopDisplayUUID"), "the first stop at a device's pick of the Desktop")
 check(before("bringVirtualDesktopWindowsBack(to: b)", "lookAtBlankScreen()", in: coordinator, after: "private func makeVirtualDesktop("),
