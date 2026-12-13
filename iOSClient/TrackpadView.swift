@@ -876,68 +876,38 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     /// The dragging finger's travel, as the tracker's.
     fileprivate func thumbDragMove(dx: CGFloat, dy: CGFloat) { moveCursor(dx: dx, dy: dy) }
 
-    // MARK: - A mouse hovering over the on-screen trackpad
+    // MARK: - A mouse (AssistiveTouch's pointer, or iPadOS's)
+    //
+    // While the pad is the Mac's mouse (`padTakesMouse`): the on-screen trackpad, where the mouse's travel moves the Mac's
+    // pointer as a finger's does, or the pad over the picture while the picture is on an external display, where the
+    // whole phone window is the desktop (Yoonseok, 2026-12-13: AssistiveTouch's pointer cannot be held to the dotted box,
+    // nor hidden or moved by an app, so "make whole iphone area match the desktop, and ignore the click on the controls on
+    // the iphone"). A press of the mouse's button is the Mac's: on the on-screen trackpad through the touch callbacks
+    // (`takeMouse`), over the picture anywhere in the window, the bar's buttons too (`WindowMouseClicks`).
+    // AssistiveTouch on an iPhone hands a press on as a finger's touch (`.direct`, no buttons), told apart by landing
+    // where the mouse's pointer is (`isMouse`).
 
-    private var hoverLast: CGPoint?
+    /// Watches the whole window, not the pad (`didMoveToWindow`): the mouse's pointer goes anywhere on the phone.
     private let mouseHover = UIHoverGestureRecognizer()
     private lazy var mouseClicks = WindowMouseClicks(pad: self)
-
-    /// Over the picture while it is on an external display, the whole phone is the desktop for a mouse (Yoonseok,
-    /// 2026-12-13: AssistiveTouch's pointer cannot be held to the box, so "make whole iphone area match the desktop, and
-    /// ignore the click on the controls on the iphone"): its moves map the window onto the desktop (`mouseMoved`) and
-    /// its presses anywhere in the window, the bar's buttons too, are the Mac's (`WindowMouseClicks`).
-    fileprivate var mouseOwnsWindow: Bool { overPicture && ExternalPicture.shared.onDisplay }
-
-    #if DEBUG
-    fileprivate func windowTouchLine(_ t: UITouch) -> String {
-        let at = t.location(in: self), off = mousePointerAt.map { hypot(at.x - $0.x, at.y - $0.y) } ?? -1
-        return String(format: "type %d taps %d, %.1f pt from the mouse's pointer, owns %@, mouse %@, pressing %@",
-                      t.type.rawValue, t.tapCount, off, mouseOwnsWindow ? "yes" : "no", windowTouchIsMouse(t) ? "yes" : "no",
-                      mouseTouch != nil ? "yes" : "no")
-    }
-    #endif
-
-    /// Whether a touch landing in the window is a mouse's press (`isMouse`), for `WindowMouseClicks`.
-    fileprivate func windowTouchIsMouse(_ touch: UITouch) -> Bool { mouseOwnsWindow && isMouse(touch) }
-
-    /// A mouse's press anywhere in the window (`WindowMouseClicks`): the Mac's button down, moved, up, where it points.
-    fileprivate func windowMouse(_ phase: UITouch.Phase, _ touch: UITouch, _ event: UIEvent) {
-        let at = touch.location(in: self)
-        switch phase {
-        case .began:
-            guard mouseTouch == nil else { return }
-            mouseTouch = touch
-            mouseLast = at
-            mouseSecondary = event.buttonMask.contains(.secondary)
-            mouseMoved(to: at, dx: 0, dy: 0)
-            mouseButton(down: true)
-        case .moved:
-            guard touch === mouseTouch else { return }
-            let dx = at.x - mouseLast.x, dy = at.y - mouseLast.y
-            mouseLast = at
-            mousePointerAt = at   // a drag moves the mouse's pointer with no hover
-            if dx != 0 || dy != 0 { mouseMoved(to: at, dx: dx, dy: dy) }
-        default:
-            mouseTouchIDs.remove(ObjectIdentifier(touch))
-            if touch === mouseTouch { mousePointerAt = at }
-            guard touch === mouseTouch else { return }
-            mouseButton(down: false)
-            mouseTouch = nil
-        }
-    }
-    /// Where the mouse's pointer was last seen hovering, kept after the hover ends: AssistiveTouch on an iPhone hands
-    /// a press of the mouse's button on as a finger's touch (`.direct`, no buttons), which lands right there.
+    /// The hover's last place, for its travel; nil while no hover is live.
+    private var hoverLast: CGPoint?
+    /// Where the mouse's pointer was last seen, kept after the hover ends: a live hover's place (the one that ends it, as
+    /// a press does, may carry a bogus one, which once made every second click a finger's) or a press's drag.
     private var mousePointerAt: CGPoint?
     /// The touches that are a mouse's press, as they landed (`isMouse`).
     private var mouseTouchIDs = Set<ObjectIdentifier>()
+    /// The press holding the Mac's button, from its began to its end, and its last place.
+    private weak var mouseTouch: UITouch?
+    private var mouseLast: CGPoint = .zero
+    private var mouseSecondary = false
 
-    /// Whether the pad is the Mac's mouse: the on-screen trackpad, or the pad over the picture while the picture is on
-    /// an external display (the phone only a trackpad then). Otherwise the pointer hovers and clicks where it is, on
-    /// the picture (`TouchMode.taker`).
     private var padTakesMouse: Bool { !overPicture || ExternalPicture.shared.onDisplay }
+    /// Over the picture on an external display: the window is the desktop, and its presses anywhere are the Mac's.
+    fileprivate var mouseOwnsWindow: Bool { overPicture && ExternalPicture.shared.onDisplay }
 
-    /// Whether `touch` is a mouse's press: iPadOS's pointer's (`.indirectPointer`), or, while the pad is the mouse, a
-    /// finger's that lands within 2 pt of where the mouse's pointer is (AssistiveTouch's). Decided as it lands.
+    /// Whether `touch` is a mouse's press: iPadOS's pointer's (`.indirectPointer`), or a finger's landing within 2 pt of
+    /// the mouse's pointer (AssistiveTouch's). Decided as it lands, and remembered to its end.
     private func isMouse(_ touch: UITouch) -> Bool {
         let id = ObjectIdentifier(touch)
         if mouseTouchIDs.contains(id) { return true }
@@ -950,51 +920,22 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
         if mouse { mouseTouchIDs.insert(id) }
         return mouse
     }
-    #if DEBUG
-    private var hoverStats = (start: CFAbsoluteTime(0), n: 0, sum: CGFloat(0), max: CGFloat(0))
-    #endif
 
-    /// The mouse's pointer moving with no button down (`mouseMoved`). A pressed button's travel is `takeMouse`'s.
     @objc private func handleMouseHover(_ gesture: UIHoverGestureRecognizer) {
         let at = gesture.location(in: self)
-        // Only a live hover's place: the one that ends it (a press of the button ends it) may carry another, which made
-        // the next press of a still mouse look like a finger's, 683 pt off, and reach the Settings button.
-        if gesture.state == .began || gesture.state == .changed { mousePointerAt = at }
-        guard padTakesMouse else { hoverLast = nil; return }
-        switch gesture.state {
-        case .began:
-            hoverLast = at
-        case .changed:
-            guard mouseTouch == nil, let last = hoverLast else { hoverLast = at; return }
-            let dx = at.x - last.x, dy = at.y - last.y
-            hoverLast = at
-            guard dx != 0 || dy != 0 else { return }
-            #if DEBUG
-            let now = CFAbsoluteTimeGetCurrent(), d = hypot(dx, dy)
-            if hoverStats.n == 0 { hoverStats.start = now }
-            hoverStats.n += 1; hoverStats.sum += d; hoverStats.max = Swift.max(hoverStats.max, d)
-            if now - hoverStats.start >= 1 {
-                print(String(format: "hover: %d steps in %.2f s, mean %.1f pt, max %.1f pt, at (%.0f, %.0f) of %.0f×%.0f",
-                             hoverStats.n, now - hoverStats.start, hoverStats.sum / CGFloat(hoverStats.n), hoverStats.max,
-                             at.x, at.y, bounds.width, bounds.height))
-                hoverStats = (0, 0, 0, 0)
-            }
-            #endif
-            mouseMoved(to: at, dx: dx, dy: dy)
-        default:
-            hoverLast = nil
-        }
+        guard gesture.state == .began || gesture.state == .changed else { hoverLast = nil; return }
+        mousePointerAt = at
+        guard padTakesMouse, mouseTouch == nil else { hoverLast = nil; return }
+        if let last = hoverLast, at != last { mouseMoved(to: at, dx: at.x - last.x, dy: at.y - last.y) }
+        hoverLast = at
     }
 
-    /// The mouse's pointer moved to `at` (this view's points), by `dx`, `dy`. Over the picture, which is on an external
-    /// display then (`padTakesMouse`), the box is the desktop (Yoonseok, 2026-12-13: "make the shown box as the
-    /// addressable area"): the Mac's pointer goes where the mouse's points in it, held to its edges while the mouse's
-    /// wanders outside. On the on-screen trackpad, its travel moves the Mac's pointer, as a finger's does.
+    /// The mouse's pointer moved to `at` (this view's points), by `dx`, `dy`. Over the picture: the Mac's pointer goes
+    /// where it points in the window, inset 16 pt (about how far a phone's rounded corner, a 55 pt radius, cuts in at 45
+    /// degrees, so the desktop's corners are reached before the pointer meets the curve; the strip outside holds it at
+    /// the edge). On the on-screen trackpad: its travel, as a finger's.
     private func mouseMoved(to at: CGPoint, dx: CGFloat, dy: CGFloat) {
         guard overPicture else { moveCursor(dx: dx, dy: dy); return }
-        // The whole window is the desktop: AssistiveTouch's pointer cannot be held to the dotted box (`mouseOwnsWindow`).
-        // Inset by 16 pt, about how far a phone's rounded corner (a 55 pt radius) cuts in at 45 degrees, so the desktop's
-        // corners are reached before the pointer meets the curve; the strip outside holds the pointer at the edge.
         let box = (window.map { convert($0.bounds, from: $0) } ?? bounds).insetBy(dx: 16, dy: 16)
         guard box.width > 0, box.height > 0 else { return }
         pad.place(CGPoint(x: (at.x - box.minX) / box.width, y: (at.y - box.minY) / box.height))
@@ -1002,56 +943,48 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
         send(.pointer(.move, x: cursor.x, y: cursor.y))
     }
 
-    // MARK: - A mouse's button on the on-screen trackpad
-
-    /// The mouse touch holding the Mac's button: a press of a mouse's button (`.indirectPointer`) from its began to its
-    /// end. Its travel moves the pointer as a finger's does, with the button down: a drag.
-    private weak var mouseTouch: UITouch?
-    private var mouseLast: CGPoint = .zero
-    private var mouseSecondary = false
-
-    /// On the on-screen trackpad, the mouse's touches are the Mac's button and the pointer's travel; the rest are
-    /// returned, for the recognizers and the thumb drag. Over the picture every touch is returned (`handOn`'s).
-    private func takeMouse(_ phase: UITouch.Phase, _ touches: Set<UITouch>, _ event: UIEvent?) -> Set<UITouch> {
-        #if DEBUG
-        if phase != .moved {
-            for t in touches {
-                let at = t.location(in: self), off = mousePointerAt.map { hypot(at.x - $0.x, at.y - $0.y) } ?? -1
-                print(String(format: "touch: pad%@ %@ type %d (0 direct, 3 pointer) buttons %d taps %d, %.1f pt from the mouse's pointer: %@",
-                             overPicture ? " over the picture" : "", phase == .began ? "down" : phase == .ended ? "up" : "cancelled",
-                             t.type.rawValue, event?.buttonMask.rawValue ?? 0, t.tapCount, off, isMouse(t) ? "mouse" : "finger"))
-            }
+    /// One phase of a mouse's press: the Mac's button down where the mouse points, its drag, its button up.
+    private func mousePress(_ phase: UITouch.Phase, _ touch: UITouch, secondary: Bool) {
+        let at = touch.location(in: self)
+        switch phase {
+        case .began:
+            guard mouseTouch == nil else { return }
+            mouseTouch = touch
+            mouseLast = at
+            mouseSecondary = secondary
+            if overPicture { mouseMoved(to: at, dx: 0, dy: 0) }
+            mouseButton(down: true)
+        case .moved:
+            guard touch === mouseTouch, at != mouseLast else { return }
+            mouseMoved(to: at, dx: at.x - mouseLast.x, dy: at.y - mouseLast.y)
+            mouseLast = at
+            mousePointerAt = at
+        case .ended, .cancelled:
+            mouseTouchIDs.remove(ObjectIdentifier(touch))
+            guard touch === mouseTouch else { return }
+            mousePointerAt = at
+            mouseButton(down: false)
+            mouseTouch = nil
+        default:
+            break
         }
-        #endif
-        guard padTakesMouse else { return touches }
+    }
+
+    /// On the on-screen trackpad, the mouse's presses are the Mac's (`mousePress`); the rest are returned, for the
+    /// recognizers and the thumb drag. Over the picture every touch is returned: `WindowMouseClicks` took the mouse's.
+    private func takeMouse(_ phase: UITouch.Phase, _ touches: Set<UITouch>, _ event: UIEvent?) -> Set<UITouch> {
+        guard !overPicture else { return touches }
         let mice = touches.filter { isMouse($0) }
         guard !mice.isEmpty else { return touches }
-        for t in mice {
-            switch phase {
-            case .began:
-                guard mouseTouch == nil else { continue }
-                mouseTouch = t
-                mouseLast = t.location(in: self)
-                mouseSecondary = event?.buttonMask.contains(.secondary) ?? false
-                // Over the picture, the press lands where the mouse's pointer is in the box.
-                if overPicture { mouseMoved(to: mouseLast, dx: 0, dy: 0) }
-                mouseButton(down: true)
-            case .moved:
-                guard t === mouseTouch else { continue }
-                let at = t.location(in: self)
-                let dx = at.x - mouseLast.x, dy = at.y - mouseLast.y
-                mouseLast = at
-                if dx != 0 || dy != 0 { mouseMoved(to: at, dx: dx, dy: dy) }
-            case .ended, .cancelled:
-                mouseTouchIDs.remove(ObjectIdentifier(t))
-                guard t === mouseTouch else { continue }
-                mouseButton(down: false)
-                mouseTouch = nil
-            default:
-                break
-            }
-        }
+        let secondary = event?.buttonMask.contains(.secondary) ?? false
+        for t in mice { mousePress(phase, t, secondary: secondary) }
         return touches.subtracting(mice)
+    }
+
+    /// For `WindowMouseClicks`: whether a touch landing in the window is a mouse's press it takes, and its phases.
+    fileprivate func windowTouchIsMouse(_ touch: UITouch) -> Bool { mouseOwnsWindow && isMouse(touch) }
+    fileprivate func windowMouse(_ phase: UITouch.Phase, _ touch: UITouch, _ event: UIEvent) {
+        mousePress(phase, touch, secondary: event.buttonMask.contains(.secondary))
     }
 
     /// The mouse's button down or up where the pointer is: the left as the thumb drag's (`thumbButton`), the right
@@ -1463,9 +1396,6 @@ final class WindowMouseClicks: UIGestureRecognizer, UIGestureRecognizerDelegate 
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        #if DEBUG
-        if let pad { for t in touches { print("touch: window down, \(pad.windowTouchLine(t)), held \(touch != nil)") } }
-        #endif
         guard touch == nil, let pad, let t = touches.first(where: { pad.windowTouchIsMouse($0) }) else {
             if touch == nil { state = .failed }
             return

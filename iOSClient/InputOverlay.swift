@@ -870,11 +870,6 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
             // Sent as a move with the Mac's button still down, it drew a line from the stroke's end back to
             // its start.
             if pencilTouchDown { return }
-            #if DEBUG
-            hoverCount += 1
-            let now = CFAbsoluteTimeGetCurrent()
-            if now - hoverSince >= 1 { print("hover: picture \(hoverCount) moves in 1 s, at \(gesture.location(in: self))"); hoverCount = 0; hoverSince = now }
-            #endif
             let at = sendPointer(.move, at: gesture.location(in: self), clamped: true)
             if hoverIsPencil { setOwnPointer(at, .pencil) } else { setOwnPointer(nil, .none) }
         default:
@@ -903,18 +898,11 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     private var pointerButtonIsSecondary = false
     /// A Pencil touch is down, from its began to its end or cancel: a hover meanwhile is stale (`handleHover`).
     private var pencilTouchDown = false
-    #if DEBUG
-    private var hoverCount = 0
-    private var hoverSince = CFAbsoluteTime(0)
-    #endif
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // Any new touch stops a coasting flick, the way touching a moving list does on iOS (and
         // before the Pencil clicks on content that is still sliding).
         momentum.stop()
-        #if DEBUG
-        for t in touches { print("touch: picture down type \(t.type.rawValue) (0 direct, 1 indirect, 2 pencil, 3 pointer) buttons \(event?.buttonMask.rawValue ?? 0) at \(t.location(in: self))") }
-        #endif
         guard let touch = Self.pointerTouch(in: touches) else {
             super.touchesBegan(touches, with: event); return
         }
