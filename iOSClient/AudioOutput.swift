@@ -531,6 +531,12 @@ final class AudioOutput {
             // change handled first has already let the engine go, and the next packet would start one
             // on the speaker.
             guard sessionLive, !muted, heard, lastPacketAt != nil, SoundEngine.sinkFromLaunchArguments == .device else { return }
+            // Only headphones or a Bluetooth headset going away mutes. An external display's HDMI or USB
+            // audio going away is the monitor unplugged (desktop-only: the phone drives a monitor), and
+            // muting then left Sill silent from the next session on.
+            let previous = (note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription)?.outputs ?? []
+            let personal: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+            guard previous.contains(where: { personal.contains($0.portType) }) else { return }
             muted = true
             updateSilence()
             stopEngine(reason: nil, fade: true)

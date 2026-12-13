@@ -328,3 +328,12 @@ is no stop to step to.
 - **Not updated:** the live scripts that step with kind 47 against test hosts (Scripts/desktop-check/live.py,
   Scripts/privacy-check/darken.py's renew cases, Scripts/recording-check's `--next-display-at`) no longer step with this
   fork's host; they are upstream's and not among the pure checks.
+
+## Sound: unplugging the monitor muted Sill
+
+The phone was silent because its own Mute was on (`Sill.soundMuted` true in the device's preferences, read with
+`devicectl device copy from`). AudioOutput muted on any `.oldDeviceUnavailable` route change, meant for
+headphones taken out; unplugging the monitor (its HDMI or USB audio going away) is the same reason, so every
+unplug muted Sill, and the mute is remembered. Now only headphones or a Bluetooth headset in the previous route
+mute. The Mac's log also shows its captured minutes as all silent ("3001 buffers … 3001 silent") when nothing
+played; that is not a fault by itself.
