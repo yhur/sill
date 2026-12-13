@@ -329,11 +329,19 @@ is no stop to step to.
   Scripts/privacy-check/darken.py's renew cases, Scripts/recording-check's `--next-display-at`) no longer step with this
   fork's host; they are upstream's and not among the pure checks.
 
-## Sound: unplugging the monitor muted Sill
+## Sound: still never heard on the iPhone
 
-The phone was silent because its own Mute was on (`Sill.soundMuted` true in the device's preferences, read with
-`devicectl device copy from`). AudioOutput muted on any `.oldDeviceUnavailable` route change, meant for
-headphones taken out; unplugging the monitor (its HDMI or USB audio going away) is the same reason, so every
-unplug muted Sill, and the mute is remembered. Now only headphones or a Bluetooth headset in the previous route
-mute. The Mac's log also shows its captured minutes as all silent ("3001 buffers … 3001 silent") when nothing
-played; that is not a fault by itself.
+Sound from Sill has never played on the iPhone, in any session (Yoonseok, 2026-12-13). What is known:
+- The Mac captures and sends: Sill.log shows "Audio: capturing the whole Mac's sound", the encoder line and
+  `aud.sent` about 100 a second while a device is connected. That is the Mac's side only; whether the packets reach
+  the phone, and what the phone does with them, has not been observed.
+- The phone's own Mute was on (`Sill.soundMuted` true in the device's preferences, read with
+  `devicectl device copy from`). AudioOutput muted on any `.oldDeviceUnavailable` route change, meant for
+  headphones taken out, and unplugging the monitor is the same reason, so 735dd783 mutes only when headphones or a
+  Bluetooth headset were in the previous route. With Mute turned off the sound still did not play: this was not the
+  cause.
+- The Mac's own speakers keep playing while it streams ("Silence this Mac's speakers too" is off).
+
+Next: launch a Debug build on the phone with its console captured (`devicectl device process launch --console`)
+and read its `audio:` lines while the Mac plays sound; then decide on silencing the Mac's speakers by default and
+on where the sound should go while a monitor is attached.
