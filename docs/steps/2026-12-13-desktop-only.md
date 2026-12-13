@@ -345,3 +345,101 @@ Sound from Sill has never played on the iPhone, in any session (Yoonseok, 2026-1
 Next: launch a Debug build on the phone with its console captured (`devicectl device process launch --console`)
 and read its `audio:` lines while the Mac plays sound; then decide on silencing the Mac's speakers by default and
 on where the sound should go while a monitor is attached.
+
+## Sound only on the device
+
+Yoonseok, 2026-12-13: Sill's sound should play only on the device, "the Screen Sharing way", not on both the Mac and
+the iPhone. Static inspection of macOS's Screen Sharing (screensharingd) found an `AudioMuteController`
+(`-[AudioMuteController muteAudioOutput:]`, `updateDefaultOutputAudioDevice`, `begin/endObservingDefaultOutputAudioDevice`,
+`-[AudioDevice applyMute:]`, errors about the "output mute" state of an audio device): it sets the default output
+device's own mute while a session runs, follows the default output device, and captures with ScreenCaptureKit. Sill now
+does the same, on the Mac alone. SpeakerTap (Silence this Mac's speakers too, a muted process tap) is another, unverified
+mechanism: left as it is, and off.
+
+**Design, as built.** A switch, Play sound only on the device (HostConfig.soundOnlyOnDevice), in Settings › Streaming
+under Send audio (greyed while Send audio is off; the footnote says the speakers are muted while a device plays the
+sound). On in this fork's Sill.app (HostConfig.app, registered by HostSettings, so a saved `soundOnlyOnDevice` key wins),
+off in `standard` (the CLI). The decisions are pure, `SoundOnlyOnDevice` (Tests/checks/sound-only-on-device); `OutputMute`
+carries them out through a seam.
+- **When.** Muted while the switch, Send Audio, at least one connected device that plays the sound (`audioListeners`)
+  and the pipeline capturing without a problem all hold, and Sill is not quitting (`wanted`). The coordinator's
+  `lookAtOutputMute` asks from `showAudio` (every change of the sound's status and of the listeners' count), `adopt` (either
+  switch) and `shutdownForExit` (Quit and the signals, after `shuttingDown`). The last listening device leaving, Send
+  Audio or the switch off, and Quit let go at once (`immediate`); anything else (the capture restarting with the picture,
+  a lock, a source switch) waits 3 s (`hold`) so a restart does not make the speakers blip.
+- **What.** Only the default output device (kAudioHardwarePropertyDefaultOutputDevice), its own output mute
+  (kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput, main element), AudioObjectHasProperty and
+  AudioObjectIsPropertySettable checked first. One playing is muted and remembered as Sill's; one muted already is
+  remembered as its user's and never touched, so Sill never unmutes a device its user muted; one with no settable mute
+  (some HDMI and USB outputs) is said once a sound and keeps playing (no volume is ever touched). The default output
+  changing (a listener on the system object): the old device back as it was, then the new one. The person unmuting the
+  held device on this Mac (the mute key, Control Center; a listener on the held device's mute), during the hold too, makes
+  it theirs: never muted again by this sound, and left as they set it at the end.
+- **Crash safety.** Before every mute the record (the UIDs Sill holds muted, with their names) is written atomically and
+  synced to ~/Library/Application Support/Sill/sound-mute.json; a record that cannot be written means no mute. It is
+  rewritten as each device goes back, removed when empty. At Sill.app's start (the coordinator's creation, after the
+  wait for another Sill) a record left behind is acted on (`atLaunch`): each device still muted is unmuted, each already
+  playing dropped, each not connected kept for the next launch. An `exit` (Quit's and the signals' timeouts) runs
+  `CoreAudioOutputMute.restoreFromRecord` from atexit; the hang watchdog (PrivacyWatchdog, rule 12, armed while dark, so
+  every session in this fork) calls it before its `_exit(70)`, and the Sill it reopens reads the record again. A SIGKILL
+  or a crash leaves the device muted until Sill's next launch (see below for getting the sound back by hand).
+- **Only Sill.app mutes** (DarkenPolicy.darkensForReal: Sill.app's own executable, never `--synthetic`). Every other host,
+  the bare SillMenuBar binary included, gets `DryOutputMute`: a pretend device ("this Mac’s output") whose mute is a
+  variable and a record in memory, so no test host touches a Core Audio device or writes the record a launch reads; its
+  lines say "(dry run): would …". The CLI's `--sound-only-on-device` (with `--synthetic` only) turns the dry run on.
+- **Lines** in Sill.log, one each: `Sound only on the device: ‹device› muted while a device plays this Mac’s sound (it was
+  playing).`, `… ‹device› plays again (‹why›).` (why: no connected device plays the sound, Send Audio is off, Play sound
+  only on the device is off, Sill is quitting, the sound stopped, the default output changed to ‹device›, Sill ended last
+  time while it held it muted), `… ‹device› was muted already; Sill leaves it as it is.`, `… ‹device› stays as you set it
+  (‹why›); Sill didn’t mute it.`, `… ‹device› was unmuted on this Mac; Sill leaves it to you.`, `… ‹device› has no mute
+  Sill can set; it keeps playing (its volume is not touched).`, `… couldn’t mute|unmute ‹device› (Core Audio error N) …`,
+  `… ‹device› is not connected; Sill will unmute it at its next launch.`, `… couldn’t write its record (…), so nothing is
+  muted; this Mac keeps playing.` Plus `Settings: sound only on the device on → off` when switched.
+
+**What changed.** Added Sources/SillHost/SoundOnlyOnDevice.swift (pure), Sources/SillHost/OutputMute.swift (the seams and
+the controller), Tests/checks/sound-only-on-device (README, module.txt, run.sh, main.swift, mutants.py). HostConfig:
+`soundOnlyOnDevice` (init's last parameter, default off; `app` on; its `changes` line). StreamCoordinator: `outputMute`,
+`lookAtOutputMute` and its three callers. PrivacyWatchdog: the restore before the end. Sill.app: HostSettings (key,
+registration, read, save), SettingsPanes (the switch and the footnote), DebugHooks (`-SillSetAfter` key
+`soundOnlyOnDevice`). The CLI: `--sound-only-on-device`. Checks: `away-quality` (Sill.app's defaults now differ in this
+switch too). docs/LAYOUT.md, docs/BUILD-AND-RUN.md.
+
+**Verified here.** `swift build -c release`; `Tests/checks/run-all.sh` (all pass); the new check (case by case, `atLaunch`,
+3,000 random sessions with crashes against a pretend Mac: never a mute before the record names it, never an unmute of a
+device its user muted, at every end and after every crash's launch each user-muted device muted and every other
+settable device playing) and its mutants (35 of 35 caught; the random sessions found a real hole first: a device the person
+unmuted and muted again during the hold was unmuted at its end, fixed by noticing the person's unmute before the hold).
+Nothing here called Core Audio: no Sill.app, host or test host was run, and no device of this Mac was muted.
+
+**Only live** (Sill.app built from this branch, the phone paired):
+1. Connect the phone, play sound on the Mac (Music, a video): Sill.log says `Audio: capturing the whole Mac's sound`,
+   then `Sound only on the device: MacBook Pro Speakers muted while a device plays this Mac’s sound (it was playing).`;
+   the Mac's speakers are silent, its menu bar's sound icon shows muted. Whether the phone then hears the sound is the
+   open question: ScreenCaptureKit captures before the output device (Screen Sharing relies on it), so `aud.sent` should
+   keep counting with the device muted; watch the stats line and the phone. If `aud.sent` falls to 0 once muted, the
+   design does not hold for ScreenCaptureKit on this macOS: turn the switch off and say so.
+2. Disconnect: at once `… MacBook Pro Speakers plays again (no connected device plays the sound).`
+3. Switch the output (Control Center › Sound, or plug in headphones) while streaming: `… plays again (the default output
+   changed to ‹new›).` then `… ‹new› muted …`; an HDMI monitor's output may say it has no mute Sill can set and keep
+   playing.
+4. Press the mute key while Sill holds the speakers muted (unmutes them): `… was unmuted on this Mac; Sill leaves it to
+   you.`; they play, and stay as you leave them after the session.
+5. Mute the speakers yourself before connecting: `… was muted already; Sill leaves it as it is.`, and after the session
+   they are still muted.
+6. Quit Sill.app while streaming: `… plays again (Sill is quitting).` Force-quit it (`kill -9`) while streaming: the
+   speakers stay muted until Sill.app's next launch, whose first lines say `… plays again (Sill ended last time while it
+   held it muted).`
+7. Turn Play sound only on the device off in Settings › Streaming while streaming: `Settings: sound only on the device on
+   → off`, then `… plays again (Play sound only on the device is off).`
+
+**Getting the sound back by hand.** The mute key or Control Center › Sound unmutes the device as usual; or
+`osascript -e 'set volume without output muted'` (the default output device's mute). Sill's record: `cat ~/Library/Application\
+Support/Sill/sound-mute.json`; `rm` it so no later launch acts on it. To stop the feature: Settings › Streaming, Play
+sound only on the device off, or `defaults write com.tosshub.sill.mac soundOnlyOnDevice -bool false`.
+
+**Uncertain.** That ScreenCaptureKit keeps capturing while the output device is muted (Screen Sharing's design says yes;
+not observed here). The main element alone: a device with only per-channel mutes counts as having no settable mute and
+keeps playing. A Bluetooth headset that disconnects while muted is kept in the record and unmuted at the next launch it is
+connected at; one that macOS forgets keeps its mute in macOS's own state until the person unmutes it. A person who unmutes
+and mutes the held device again between two of Sill's looks (both listener calls coalesced) is not noticed, and Sill
+unmutes it at the end.

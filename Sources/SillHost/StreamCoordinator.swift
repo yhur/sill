@@ -132,6 +132,11 @@ package final class StreamCoordinator {
     /// its watchdog); the CLI's, the bare SillMenuBar binary's and a test host's draw nothing, watch nothing, lock
     /// nothing and never quit for the watchdog: they say what they would.
     private let darken: PrivacyScreen
+    /// Play sound only on the device (OutputMute, SoundOnlyOnDevice; docs/steps/2026-12-13-desktop-only.md, "Sound only
+    /// on the device"): this Mac's default output muted while a device plays its sound, back after. Sill.app's mutes
+    /// (DarkenPolicy.darkensForReal, as the darkening's), and at its creation lets go of what a Sill that ended without
+    /// letting go left muted; every other host's says what it would do and touches no device.
+    private let outputMute: OutputMute
     /// Set by the signal handler: a select in flight when Ctrl-C lands must not stage anything new.
     private var shuttingDown = false
     private var stageLosses = 0
@@ -609,6 +614,7 @@ package final class StreamCoordinator {
         darken = PrivacyScreen(config: config, real: DarkenPolicy.darkensForReal(synthetic: synthetic, bundled: !testHooks),
                                testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
                                status: status, gate: SessionLock.shared.gate)
+        outputMute = OutputMute(real: DarkenPolicy.darkensForReal(synthetic: synthetic, bundled: !testHooks))
         var home = StreamServer.HomeDoorMode.plain
         if homePairing, let remote {
             if let identity = remote.identity {
@@ -1301,6 +1307,8 @@ package final class StreamCoordinator {
         // in the background, before the first chunk needs it.
         if !old.sendAudio, next.sendAudio { audio.prepare() }
         if old.sendAudio != next.sendAudio, !switching { audioFollow() }
+        // Play sound only on the device, or Send Audio, turned on or off: this Mac's output follows at once.
+        if old.soundOnlyOnDevice != next.soundOnlyOnDevice || old.sendAudio != next.sendAudio { lookAtOutputMute() }
         // A Mac with no screen's switch (Settings › Virtual Display), Sill's display's alone, never the pipeline's.
         if old.headlessDisplay != next.headlessDisplay { headlessSwitched(on: next.headlessDisplay) }
         // The Virtual Desktop's switch (Settings › Displays, the menu, a paired device): its stop and its display, at once.
@@ -3915,6 +3923,16 @@ package final class StreamCoordinator {
             $0.audio = s.map { HostStatusSnapshot.Audio(source: $0.source, devices: $0.capturing && $0.problem == nil ? audioListeners : 0,
                                                         problem: $0.problem) }
         }
+        lookAtOutputMute()
+    }
+
+    /// Play sound only on the device: this Mac's output muted while the sound plays on a device (the switch, Send Audio,
+    /// the devices that play it, the pipeline capturing without a problem, not quitting), back after (OutputMute). From
+    /// every change of the sound's status or its devices' count (`showAudio`), a change of either switch (`adopt`), and Quit.
+    private func lookAtOutputMute() {
+        let s = audio.status
+        outputMute.look(on: config.soundOnlyOnDevice, sendAudio: config.sendAudio, listeners: audioListeners,
+                        capturing: s?.capturing == true && s?.problem == nil, quitting: shuttingDown)
     }
 
     // MARK: Virtual display lifecycle
@@ -3946,6 +3964,7 @@ package final class StreamCoordinator {
         injector.releaseAll()
         server.goodbyeAll(Goodbye(reason: Goodbye.quit), within: 0.1)
         shuttingDown = true
+        lookAtOutputMute()   // this Mac's output back at once
         audio.shutdown()   // "Audio stopped: Sill is quitting."
         restoreFits(keeping: nil)
         stage.release()

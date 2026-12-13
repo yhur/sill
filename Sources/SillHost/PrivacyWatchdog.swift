@@ -86,6 +86,9 @@ final class PrivacyWatchdog: @unchecked Sendable {
         let command = DarkenPolicy.reopens(lastReopen: Self.lastReopen(), now: wall) ? DarkenPolicy.reopenCommand(bundlePath: bundlePath) : nil
         print(command != nil ? DarkenPolicy.Words.watchdog : DarkenPolicy.Words.watchdogNoReopen)
         HostLog.shared.flush()
+        // Play sound only on the device: this Mac's output as it was before the end, from the record (OutputMute), in
+        // case nothing reopens Sill; the reopened Sill reads the same record at its launch. The 2 s `_exit` above bounds it.
+        CoreAudioOutputMute.restoreFromRecord()
         if let command {
             Self.record(wall)
             let p = Process()

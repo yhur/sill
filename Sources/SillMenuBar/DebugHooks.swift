@@ -23,6 +23,7 @@ import StreamProtocol
 ///                                              darkenCoversDrops, darkenVoiceOverLocks,
 ///                                              lockNotAfterUnlockHere, darkenSilencesSpeakers (the bare
 ///                                              binary only ever says what it would darken),
+///                                              soundOnlyOnDevice (the bare binary only says what it would mute),
 ///                                              headlessDisplay, virtualDesktop,
 ///                                              virtualDesktopSize=device|main|WxH@S, virtualDesktopHz=0|30|60|120,
 ///                                              virtualDesktopApps, virtualDesktopWait=5|30,
@@ -397,6 +398,7 @@ enum DebugHooks {
         case "darkenCoversDrops": config.darkenCoversDrops = flag
         case "darkenVoiceOverLocks": config.darkenVoiceOverLocks = flag
         case "darkenSilencesSpeakers": config.darkenSilencesSpeakers = flag
+        case "soundOnlyOnDevice": config.soundOnlyOnDevice = flag
         case "lockNotAfterUnlockHere": config.lockNotAfterUnlockHere = flag
         case "darkenWait":
             if let wait = Int(value).flatMap(HostConfig.DarkenWait.init(rawValue:)) { config.darkenWait = wait } else { print("SillSetAfter: darkenWait=5 or 30") }

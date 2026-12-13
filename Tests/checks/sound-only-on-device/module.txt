@@ -1,0 +1,8 @@
+# Compiled as one module by ../module.py, each file's `import StreamProtocol` dropped, with main.swift. SoundOnlyOnDevice
+# alone decides; HostConfig (with VirtualDesktopSize, which it names) for this fork's defaults. OutputMute.swift, the
+# coordinator, the watchdog and Sill.app's settings are read as text.
+flags: -package-name sill
+Sources/StreamProtocol/*.swift
+Sources/SillHost/HostConfig.swift
+Sources/SillHost/VirtualDesktopSize.swift
+Sources/SillHost/SoundOnlyOnDevice.swift

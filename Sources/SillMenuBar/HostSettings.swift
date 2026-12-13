@@ -69,6 +69,7 @@ final class HostSettings {
         static let darkenCoversDrops = "darkenCoversDrops", darkenVoiceOverLocks = "darkenVoiceOverLocks"
         static let lockNotAfterUnlockHere = "lockNotAfterUnlockHere"
         static let darkenSilencesSpeakers = "darkenSilencesSpeakers"
+        static let soundOnlyOnDevice = "soundOnlyOnDevice"
         static let virtualDesktopDevices = "virtualDesktopDevices"
         /// Share files with devices (docs/files-plan.md §9) and where they are kept (a folder's path; none for
         /// Downloads › Sill).
@@ -265,6 +266,9 @@ final class HostSettings {
             // Off (Noah, 2026-11-29: "switch that is off until someone turns it on"): turning it on asks for System Audio
             // Recording.
             Key.darkenSilencesSpeakers: base.darkenSilencesSpeakers,
+            // This fork's Sill.app: on (HostConfig.app, SoundOnlyOnDevice: this Mac's output muted while a device plays its
+            // sound, as Screen Sharing does); the CLI's off. A saved key wins.
+            Key.soundOnlyOnDevice: base.soundOnlyOnDevice,
             // Off: whoever can see this Mac's screen remotely could read a code (PairingWindowSharing).
             Key.showPairingWindowToScreenSharing: false,
         ])
@@ -308,7 +312,8 @@ final class HostSettings {
                             virtualDesktopWait: HostConfig.VirtualDesktopWait(rawValue: defaults.integer(forKey: Key.virtualDesktopWait))
                                 ?? base.virtualDesktopWait,
                             darkenSilencesSpeakers: defaults.bool(forKey: Key.darkenSilencesSpeakers),
-                            lockWait: HostConfig.LockWait(rawValue: defaults.integer(forKey: Key.lockWait)) ?? base.lockWait).validated()
+                            lockWait: HostConfig.LockWait(rawValue: defaults.integer(forKey: Key.lockWait)) ?? base.lockWait,
+                            soundOnlyOnDevice: defaults.bool(forKey: Key.soundOnlyOnDevice)).validated()
         darkenOnlyAway = defaults.bool(forKey: Key.darkenOnlyAway)
         remoteAddressName = defaults.string(forKey: Key.remoteAddressName) ?? ""
         updateCheck = defaults.bool(forKey: Key.updateCheck)
@@ -371,6 +376,7 @@ final class HostSettings {
         if config.darkenSilencesSpeakers != old.darkenSilencesSpeakers {
             defaults.set(config.darkenSilencesSpeakers, forKey: Key.darkenSilencesSpeakers)
         }
+        if config.soundOnlyOnDevice != old.soundOnlyOnDevice { defaults.set(config.soundOnlyOnDevice, forKey: Key.soundOnlyOnDevice) }
     }
 
     // MARK: Remote devices seen (display only)

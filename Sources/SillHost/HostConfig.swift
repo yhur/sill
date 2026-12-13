@@ -147,6 +147,13 @@ package struct HostConfig: Equatable, Sendable {
     /// Mac's alone, applied at once, like `darkenScreen`. Last in the init with a default, so every HostConfig made before
     /// it keeps it off.
     package var darkenSilencesSpeakers: Bool
+    /// Play sound only on the device (this fork; SoundOnlyOnDevice, OutputMute; docs/steps/2026-12-13-desktop-only.md,
+    /// "Sound only on the device"): while a connected device plays this Mac's sound, the default output device's own mute
+    /// is on, as macOS's Screen Sharing does, and back as it was after. Off in `standard` (the CLI's
+    /// `--sound-only-on-device`, with --synthetic, only says what it would do), on in this fork's Sill.app (`app`). Only
+    /// Sill.app itself mutes (DarkenPolicy.darkensForReal). The Mac's alone, applied at once, like `darkenScreen`; absent
+    /// from `restartNeeded`. Last in the init with a default, so every HostConfig made before it keeps it off.
+    package var soundOnlyOnDevice: Bool
     /// A Mac with no screen (PR #200, issues #61 and #298): when no real screen works (a MacBook with its lid closed and
     /// nothing attached, a Mac mini with no monitor), Sill makes a display of its own for a device's Desktop, the size of
     /// that device, so its login screen streams and takes the password (HeadlessDesktopPolicy, the coordinator's
@@ -258,7 +265,8 @@ package struct HostConfig: Equatable, Sendable {
                  darkenWait: DarkenWait, darkenHidesPointer: Bool, virtualDesktopApps: Bool,
                  shareFiles: Bool, filesFolder: String?,
                  darkenCoversDrops: Bool, darkenVoiceOverLocks: Bool, lockNotAfterUnlockHere: Bool,
-                 virtualDesktopWait: VirtualDesktopWait, darkenSilencesSpeakers: Bool = false, lockWait: LockWait = .long) {
+                 virtualDesktopWait: VirtualDesktopWait, darkenSilencesSpeakers: Bool = false, lockWait: LockWait = .long,
+                 soundOnlyOnDevice: Bool = false) {
         self.maxFPS = maxFPS
         self.captureScale = captureScale
         self.bitrate = bitrate
@@ -295,6 +303,7 @@ package struct HostConfig: Equatable, Sendable {
         self.darkenSilencesSpeakers = darkenSilencesSpeakers
         self.virtualDesktopWait = virtualDesktopWait
         self.lockWait = lockWait
+        self.soundOnlyOnDevice = soundOnlyOnDevice
     }
 
     /// The spike's knobs, formerly the `let`s at the top of the CLI's main.swift: the CLI's values, and
@@ -356,6 +365,10 @@ package struct HostConfig: Equatable, Sendable {
         c.darkenScreen = .any
         c.darkenKeysLock = false
         c.darkenHidesPointer = false
+        // Play sound only on the device (SoundOnlyOnDevice; docs/steps/2026-12-13-desktop-only.md, "Sound only on the
+        // device"; Yoonseok, 2026-12-13: the sound only on the device, "the Screen Sharing way"): this Mac's output muted
+        // while a device plays its sound. A switch in Settings › Streaming under Send audio; a saved key wins.
+        c.soundOnlyOnDevice = true
         return c
     }()
 
@@ -467,6 +480,9 @@ package struct HostConfig: Equatable, Sendable {
         }
         if darkenSilencesSpeakers != new.darkenSilencesSpeakers {
             parts.append("the speakers silent while dark \(onOff(darkenSilencesSpeakers)) → \(onOff(new.darkenSilencesSpeakers))")
+        }
+        if soundOnlyOnDevice != new.soundOnlyOnDevice {
+            parts.append("sound only on the device \(onOff(soundOnlyOnDevice)) → \(onOff(new.soundOnlyOnDevice))")
         }
         if headlessDisplay != new.headlessDisplay { parts.append("headless display \(onOff(headlessDisplay)) → \(onOff(new.headlessDisplay))") }
         if virtualDesktop != new.virtualDesktop { parts.append("virtual desktop \(onOff(virtualDesktop)) → \(onOff(new.virtualDesktop))") }

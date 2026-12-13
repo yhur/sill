@@ -592,6 +592,16 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   sound read and dropped in a private aggregate device; `DrySpeakers`
   elsewhere; `AudioCaptureAccess`, System Audio Recording read from TCC's
   preflight, never prompting, and asked once).
+  Play sound only on the device (this fork, docs/steps/2026-12-13-desktop-only.md, "Sound only on the device";
+  HostConfig.soundOnlyOnDevice, on in Sill.app, off in `standard`): `SoundOnlyOnDevice.swift` (pure: when this Mac's
+  default output is muted and let go, `wanted`, `immediate`, `why`, `hold`; what is muted, left, said or let go and the
+  record before each mute, `State.step`, `muteFailed`; the launch after a crash, `atLaunch`; the lines, `Words`;
+  `Tests/checks/sound-only-on-device`) and `OutputMute.swift` (`OutputMuteSeam`: `CoreAudioOutputMute` in Sill.app
+  alone, the default output device's own output mute through Core Audio, its listeners, the record
+  ~/Library/Application Support/Sill/sound-mute.json and `restoreFromRecord` for atexit and the hang watchdog;
+  `DryOutputMute` elsewhere, a pretend device and a record in memory; `OutputMute`, the state, the hold's timer and
+  the lines). The coordinator's `lookAtOutputMute` (from `showAudio`, `adopt` and `shutdownForExit`) feeds it;
+  `PrivacyWatchdog.end` restores from the record before its `_exit`.
   The Apple Pencil as a pen (PenTablet, PenClock, PenEvents, PenSelfTest, CursorClass, `InputInjector.pen`,
   the coordinator's `Held.pen`, the CLI's `--pen-selftest`, kind 50's sending, and the check `pen`) was cut on
   `desktop-only`, Stage 3: the window list says `pencil` 0, so a device sends its Pencil as kind 8, the mouse,

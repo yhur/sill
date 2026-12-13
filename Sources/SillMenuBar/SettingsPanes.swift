@@ -504,8 +504,15 @@ private struct StreamingPane: View {
                 if settings.config.sendAudio, let problem = model.coordinator?.status.snapshot.audio?.problem {
                     Warning("Sill \(problem). The picture is unaffected.")
                 }
+                // This fork (SoundOnlyOnDevice, OutputMute): this Mac's output muted while a device plays its sound.
+                Toggle("Play sound only on the device", isOn: $settings.config.soundOnlyOnDevice)
+                    .disabled(!settings.config.sendAudio)
             } footer: {
-                Footnote("Beta. Devices play the sound of what you stream: all of the streamed window’s app, or every app for the Desktop. The Mac keeps playing it too. A connected iPhone or iPad can also turn this on or off from Sill’s settings there, and mute it for itself alone. Nothing is recorded.")
+                Footnote("Beta. Devices play the sound of what you stream: all of the streamed window’s app, or every app for the Desktop. "
+                         + (settings.config.soundOnlyOnDevice
+                            ? "While a device plays it, this Mac’s speakers are muted, as with Screen Sharing, and come back as they were when it stops. "
+                            : "The Mac keeps playing it too. ")
+                         + "A connected iPhone or iPad can also turn this on or off from Sill’s settings there, and mute it for itself alone. Nothing is recorded.")
             }
             if let snapshot = model.coordinator?.status.snapshot, snapshot.softwareEncoder {
                 Section {

@@ -177,6 +177,17 @@ if let raw = CommandLine.arguments.first(where: { $0.hasPrefix("--darken-speaker
     }
 }
 
+// This fork, with --synthetic only: `--sound-only-on-device` (Play sound only on the device, SoundOnlyOnDevice; off by
+// default, as in `standard`): with --audio, while a device plays the test tone the host says it would mute this Mac's
+// output and let it play again after, with a pretend device; it mutes nothing (only Sill.app does, DarkenPolicy.darkensForReal).
+if CommandLine.arguments.contains("--sound-only-on-device") {
+    if synthetic {
+        config.soundOnlyOnDevice = true
+    } else {
+        print("--sound-only-on-device ignored: SillHost takes it only with --synthetic, where it mutes nothing and says what it would do.")
+    }
+}
+
 // `SillHost --no-headless-display`: with --virtual-display, make no display of Sill's own when this Mac has no working
 // screen (PR #200, issues #61 and #298; HostConfig.headlessDisplay). On by default, as in Sill.app (Settings › Virtual
 // Display): a device's Desktop on a closed-lid Mac with nothing attached, or a Mac mini with no monitor, gets a display

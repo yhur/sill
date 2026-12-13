@@ -685,10 +685,12 @@ do {
     sameButTheTwo.darkenScreen = standard.darkenScreen
     sameButTheTwo.darkenKeysLock = standard.darkenKeysLock
     sameButTheTwo.darkenHidesPointer = standard.darkenHidesPointer
-    check(sameButTheTwo == standard, "app is standard but for the virtual display, Send Audio and this fork's Blank Mac screen")
+    // This fork's Play sound only on the device (SoundOnlyOnDevice): on.
+    sameButTheTwo.soundOnlyOnDevice = standard.soundOnlyOnDevice
+    check(sameButTheTwo == standard, "app is standard but for the virtual display, Send Audio, this fork's Blank Mac screen and its sound only on the device")
     check(app.validated() == app, "app is valid as it is")
     eq(standard.changes(to: app), "virtual display off → on, send audio off → on, darken the screen off → any, a key on the dark Mac locks → passes, "
-       + "the pointer on the dark screen hidden → shown, virtual desktop off → on", "changes: the knobs that differ")
+       + "the pointer on the dark screen hidden → shown, sound only on the device off → on, virtual desktop off → on", "changes: the knobs that differ")
 }
 
 // Send Audio after an update (issue #419): an update keeps what its user had. Coming from 0.5.x (the
