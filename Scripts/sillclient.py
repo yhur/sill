@@ -52,7 +52,8 @@ usage: sillclient.py PORT [seconds] [desktop|none|window:ID] [flags...]
                      seconds in: the host's encoder makes a keyframe, which every client gets (the
                      summary's "keyframes at"), at most one request a second per connection
   --next-display@T   send kind 47 (the Desktop button's tap while the Desktop streams, empty) T seconds in:
-                     the Desktop moves to the Mac's next stop (DesktopDisplays). Only to a --synthetic host on
+                     upstream's host moves the Desktop to the Mac's next stop (DesktopDisplays); the desktop-only
+                     fork's host reads and drops it, a stock device's tap. Only to a --synthetic host on
                      this Mac, whose stops are SILL_TEST_DISPLAYS' (any other host would step this Mac's own
                      displays and move its pointer). Each window list prints desktopDisplays=, desktopDisplay=
                      and names= when it says them, and desktopVirtual= (phase 2b: which stop is the Mac's Virtual

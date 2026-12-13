@@ -1705,11 +1705,13 @@ final class StreamServer {
                     // An Apple Pencil as a pen (kind 45) is cut from this fork: its lists say `pencil` 0, so a
                     // device sends its Pencil as kind 8, the mouse; a kind 45 that comes anyway is ignored.
                 } else if header.kind == .launchApp || header.kind == .windowCommand
-                            || header.kind == .fetchMenu || header.kind == .pressMenuItem {
+                            || header.kind == .fetchMenu || header.kind == .pressMenuItem || header.kind == .nextDisplay {
                     // A device's Apps list (kind 7), a window's buttons (kind 15) and the Mac's menus (kinds 25 and
                     // 27) are cut from this fork (docs/steps/2026-12-13-desktop-only.md, "Stage 5"): read and dropped,
                     // so none acts, wakes the display or counts as someone at the device. Its lists name no window and
                     // no app, so a stock device has nothing to send them for; a stock device's Menus wait unanswered.
+                    // The Desktop's next stop (kind 47) likewise ("Desktop button removed"): the stream stays on the
+                    // Virtual Desktop, so a stock device's Desktop button changes nothing.
                 } else {
                     self.onMessage?(StreamMessage(kind: header.kind, timestamp: header.timestamp, isKeyframe: header.isKeyframe, payload: payload), c, arrived)
                 }

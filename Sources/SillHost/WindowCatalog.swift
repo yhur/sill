@@ -442,14 +442,6 @@ final class WindowCatalog {
         }
     }
 
-    /// Steps the Desktop to the stop after the one it shows (kind 47), from the last look: kept by its
-    /// UUID, and `display` at once. Nil with fewer than two stops, or while only the main display shows.
-    func chooseNextDesktopDisplay() -> DesktopDisplays.Display? {
-        guard !mainOnly, let next = DesktopDisplays.next(after: desktopDisplayID, in: desktopCandidates) else { return nil }
-        chooseDesktopDisplay(next.uuid)
-        return next
-    }
-
     /// The Desktop's stop by UUID (nil: none chosen, the main display), and `display` from the last look
     /// at once.
     func chooseDesktopDisplay(_ uuid: String?) {

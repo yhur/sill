@@ -303,3 +303,28 @@ during the session may land at another share of the main display; brought window
 AppKit says). The pointer can wander onto a black real screen from the Mac's own trackpad (a device's input is held to
 the Virtual Desktop). A test host given both `--darken=any` and the Virtual Desktop now starts the Desktop on its said
 Virtual Desktop stop.
+
+## Desktop button removed
+
+Yoonseok, 2026-12-13, after testing Blank Mac screen: "the top bar still has the Desktop/Virtual toggle button. remove
+this button and any remnant code as well." The session always starts on the Virtual Desktop and stays there, so there
+is no stop to step to.
+
+- **iPhone.** The Desktop button is gone from the landscape top bar (StreamScreen's `TopBar`), the portrait window bar
+  and a phone's row 1 (PortraitStreamScreen), with what fed only it: `desktopStops` and `DesktopStopDots`,
+  StreamClient's `tapDesktop`, `desktopButton`, `desktopStopsChanged`, `hostDesktopDisplays`, `hostDesktopDisplay`,
+  `hostDesktopDisplayNames`, `hostDesktopVirtual` and `desktopStepSentFrom`, and the harness hook `-SillDesktopTapAt`.
+  The phone sends no kind 47. The bars now read Aa, Keyboard, Settings at their trailing end, no gap between them; a
+  phone's row 1 keeps PhonePortraitLayout's five slots (its check pins five), the first two empty (Apps' since stage 4,
+  the Desktop's now) and the three buttons in the last three. The Desktop is still asked for by itself
+  (`askForDesktopByItself`, DiscoveryPolicy.autoDesktop), which never read the stops.
+- **Mac.** StreamServer reads and drops kind 47 with kinds 7, 15, 25 and 27, so a stock device's Desktop button
+  changes nothing, wakes no display and counts as no one at the device. Gone as unreachable: the coordinator's
+  `nextDesktopDisplay` and its kind 47 cases (the message's and the lock's), WindowCatalog's `chooseNextDesktopDisplay`,
+  PrivacyScreen's `stepped()`, `adoptVirtualDesktopDevice`'s `stepper`. Kept because a pure check pins them:
+  DisplayWake's and LockPolicy's `.nextDisplay` (display-wake, lock-policy), DarkenPolicy's `.step` cause (darken).
+  `BlankMacScreen.firstStop` and the window list's `desktopDisplays`, `desktopDisplay`, `desktopVirtual` (Sources/
+  StreamProtocol, DesktopDisplays and its check, untouched) stay for stock devices.
+- **Not updated:** the live scripts that step with kind 47 against test hosts (Scripts/desktop-check/live.py,
+  Scripts/privacy-check/darken.py's renew cases, Scripts/recording-check's `--next-display-at`) no longer step with this
+  fork's host; they are upstream's and not among the pure checks.

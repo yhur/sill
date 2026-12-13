@@ -405,9 +405,9 @@ struct PortraitStreamScreen: View {
     }
 
     /// The landscape bar's buttons at the board's tighter size, with no Keyboard button (it is in the key
-    /// row) but with the Aa control, whose ruler opens centred on it; the Desktop button fades while it is
-    /// open. The Apps button, the thumbnails and the Menus button are cut (docs/steps/2026-12-13-desktop-only.md,
-    /// "Stage 4"): the buttons keep to the row's trailing end. `width`: the bar's row.
+    /// row) but with the Aa control, whose ruler opens centred on it; Settings fades while it is open. The Apps
+    /// button, the thumbnails and the Menus button are cut (docs/steps/2026-12-13-desktop-only.md, "Stage 4"), and
+    /// the Desktop button ("Desktop button removed"): the buttons keep to the row's trailing end. `width`: the bar's row.
     private func windowBar(width: CGFloat) -> some View {
         HStack(spacing: 12) {
             Spacer(minLength: 0)
@@ -417,10 +417,6 @@ struct PortraitStreamScreen: View {
                              radius: metrics.buttonRadius, pointsPerStep: 36,
                              offered: client.textScaleOffersOff, available: client.textScaleSelectable,
                              unavailableHint: client.textScaleUnavailableHint)
-
-            desktopButton()
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
 
             settingsButton()
                 .opacity(scaleOpen ? 0 : 1)
@@ -510,13 +506,16 @@ struct PortraitStreamScreen: View {
         }
     }
 
-    /// Row 1: the landscape bar's buttons, in its order, at the width of the row's five (Apps' slot, the
-    /// first, is empty since the app list is cut: docs/steps/2026-12-13-desktop-only.md, "Stage 4"). Aa's
-    /// ruler unfolds over the row; the other buttons fade and take no touch until it folds.
+    /// Row 1: the landscape bar's buttons, in its order, at the width of the row's five slots
+    /// (PhonePortraitLayout, unchanged). The first two slots are empty and the three buttons keep to the row's
+    /// trailing end, as the landscape bars do: Apps' since the app list is cut (docs/steps/2026-12-13-desktop-only.md,
+    /// "Stage 4"), and one more since the Desktop button is ("Desktop button removed"). Aa's ruler unfolds over the
+    /// row at the step its layout slot allows, which fits from the slot it is in now too; the other buttons fade and
+    /// take no touch until it folds.
     private func phoneRow1(_ layout: PhonePortraitLayout) -> some View {
         let width = layout.buttons[PhonePortraitLayout.Button.apps.rawValue].width
         return HStack(spacing: PhonePortraitLayout.gap) {
-            Color.clear.frame(width: width, height: layout.row1.height)
+            Color.clear.frame(width: 2 * width + PhonePortraitLayout.gap, height: layout.row1.height)
                 .accessibilityHidden(true)
 
             TextScaleControl(scale: $textScale, open: $scaleOpen,
@@ -532,10 +531,6 @@ struct PortraitStreamScreen: View {
                           setSettings(false, false)
                           overlay.toggleKeyboard()
                       })
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
-
-            desktopButton(width: width)
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
 
@@ -646,17 +641,6 @@ struct PortraitStreamScreen: View {
                  locked: locked,
                  verticalSpan: verticalSpan,
                  sendGesture: { client.sendGesture($0, fingers: $1) })
-    }
-
-    /// The Desktop on the Mac's stop it shows, and with two stops or more the next at a tap
-    /// (DesktopDisplays): "Desktop 2", a dot per stop while the Desktop streams, in each bar's bottom margin.
-    private func desktopButton(width: CGFloat? = nil) -> some View {
-        let desktop = client.desktopButton
-        return barButton(open: client.active == .desktop, symbol: desktop.symbol, label: desktop.label, width: width,
-                         accessibilityLabel: desktop.accessibilityLabel,
-                         action: { client.tapDesktop() })
-            .desktopStops(desktop, inset: metrics.phone ? 1.5 : metrics.buttonHeight >= 58 ? 3.5 : 2.5,
-                          dot: metrics.phone ? 3 : 4)
     }
 
     /// Leave's old slot: Disconnect is the Settings panel's pinned last row now.

@@ -1776,14 +1776,10 @@ package final class StreamCoordinator {
             // The device's own request (StreamClient's window list: the Desktop at a connection's start or once the
             // Mac stopped it, and after a move what it watched), or nothing.
             await handlePick(source)
-        case .nextDisplay:
-            // The Desktop button tapped while the Desktop streams (DesktopDisplays). A synthetic host's
-            // Desktop is the test pattern, which has stops only under SILL_TEST_DISPLAYS.
-            guard !synthetic || catalog.testDisplays != nil else { return }
-            desktopAsker = ObjectIdentifier(connection)
-            await nextDesktopDisplay(askedBy: deviceName(connection))
         // Kinds 7 (launchApp) and 15 (windowCommand), 25 (pressMenuItem) and 27 (fetchMenu) never get here: the server
-        // reads and drops them (StreamServer's receive loop; this fork has no Apps list, window buttons or menus).
+        // reads and drops them (StreamServer's receive loop; this fork has no Apps list, window buttons or menus), nor
+        // kind 47 (nextDisplay): the Desktop stays on the Virtual Desktop (docs/steps/2026-12-13-desktop-only.md,
+        // "Desktop button removed").
         case .input:
             guard let event = passed?.event else { return }     // it does not decode, or a release held back
             let device = ObjectIdentifier(connection)
@@ -2188,8 +2184,6 @@ package final class StreamCoordinator {
             request = .input(letsGo: injector.releasesWhatItHolds(input, from: id))
         case .selectSource:
             request = .pick(Wire.decode(StreamSource.self, from: message.payload) ?? .none)
-        case .nextDisplay:
-            request = .nextDisplay
         case .gesture:
             request = .gesture
         case .clipboard:
@@ -2805,53 +2799,6 @@ package final class StreamCoordinator {
         }
         broadcastList()
         // Mid-switch requests (a viewport, the last client leaving) are applied by the defer.
-    }
-
-    /// Kind 47: the Desktop on the Mac's next stop (DesktopDisplays: the main display first, then each
-    /// display to its right, wrapping round), worked out from a fresh look at the displays, then the Mac's
-    /// pointer to its centre so the device's arrow shows at once. Ignored unless the Desktop streams, and
-    /// mid-switch, so a second quick tap never skips a stop. A step whose stop does not stream goes back to
-    /// the choice before it. A test host steps through its SILL_TEST_DISPLAYS and never moves the pointer.
-    private func nextDesktopDisplay(askedBy who: String) async {
-        guard active == .desktop, !switching else { return }
-        // A fresh look at the displays before every step, whatever the last one's age: a display that went since (the
-        // stage's, removed as the Desktop came back: "display 1 of 3" with two screens, 2026-11-12) is no stop.
-        if !synthetic { await catalog.refreshWindows() }
-        let previous = catalog.desktopDisplayUUID
-        // Locked during that look (LockPolicy refused kind 47 only as it was read on arrival): no step.
-        guard active == .desktop, !switching, !shuttingDown, !lockReading.locked,
-              let next = catalog.chooseNextDesktopDisplay() else { return }
-        let candidates = catalog.desktopCandidates
-        let name = Self.displayName(next)
-        print("Desktop: display \(DesktopDisplays.number(of: next.id, in: candidates) ?? 0) of \(candidates.count) (\(name)), asked by \(who).")
-        Stats.shared.bump("desk.next")
-        // Darken this Mac's screen (rule 15, renewed): a step, and Sill's warp of the pointer to its stop below, can let
-        // macOS show the pointer over the black; once the step is done, its hide is made again (nothing unless Sill has
-        // the pointer hidden; a test host's step, which warps nothing, too).
-        defer { darken.stepped() }
-        await select(.desktop)
-        guard !shuttingDown else { return }
-        let streamed = active == .desktop
-        catalog.chooseDesktopDisplay(DesktopDisplays.afterStep(stepped: next.uuid, previous: previous, streamed: streamed))
-        if !streamed {
-            // Its start and the one more try failed: the Desktop goes back to the stop it was on, rather
-            // than staying black where the button can no longer step from.
-            print("Desktop: \(name) did not stream; back to the display it was on.")
-            await select(.desktop)
-            return
-        }
-        // A step onto the Virtual Desktop: it is for the device that stepped (plan §5), which it follows in place.
-        if catalog.desktopDisplayUUID == DesktopDisplays.virtualDesktopChoice, let asker = desktopAsker {
-            adoptVirtualDesktopDevice(stepper: asker)
-            lookAtVirtualDesktop()
-        }
-        // Never a test host's pointer (it posts nothing: the test pattern is not the screen), nor while
-        // locked or off console (the console's pointer: the stage's `mayWarp`). The stop as the Desktop shows it now: the
-        // Virtual Desktop's has its display (and its frame) only once the step made it.
-        guard !synthetic, let shown = catalog.desktopStop, shown.uuid == next.uuid, !lockReading.locked,
-              let to = DesktopDisplays.pointerTarget(pointer: CGEvent(source: nil)?.location, on: shown.frame) else { return }
-        pointer.sillMoved()
-        CGWarpMouseCursorPosition(to)
     }
 
     /// A stop's name for the log and the devices (NSScreen's, cleaned), else "display 3".
@@ -4889,23 +4836,24 @@ package final class StreamCoordinator {
         if let due = followDue(now: CFAbsoluteTimeGetCurrent()) { scheduleVirtualDesktopCheck(at: due) }
     }
 
-    /// Plan §5's matched device, kept as devices come and go: a device that steps onto the Virtual Desktop's stop
-    /// (`stepper`, kind 47) is the one it is for; once the one it was for left, the device the make's own rule names now
+    /// Plan §5's matched device, kept as devices come and go: once the one it was for left, the device the make's own
+    /// rule names now
     /// (VirtualDesktopSize.matched: the one that asked for the Desktop last, as each device does as it connects, else the
     /// one whose viewport came last), while a device shows it. Its space then feeds the follow (`Follow.saw`, `.device`),
     /// taken in place at once when it fits the backing; the caller's look schedules it. And the one it is for showing it
     /// again (back from a window or another stop): the space it has now (`.shown`), which may have changed meanwhile, taken
     /// after 1 s steady (what streams may still change its arrangement). Only This device follows a device.
-    private func adoptVirtualDesktopDevice(stepper: ObjectIdentifier? = nil) {
+    private func adoptVirtualDesktopDevice() {
         guard var vd = virtualDesktopNow, var follow = desktopFollow, desktopLife.role == .virtualDesktop,
               VirtualDesktopSize.choice(config.virtualDesktopSize) == .device else { return }
         let shown = virtualDesktopShown
         let wasShown = vd.shown
         vd.shown = shown
         virtualDesktopNow = vd
-        // Whose space it follows now: a device that stepped onto it; else, once the one it was for left, the make's rule's.
-        var id = stepper
-        if id == nil, vd.device == nil, shown {
+        // Whose space it follows now: once the one it was for left, the make's rule's. (A device's step onto it, kind 47,
+        // is read and dropped in this fork: docs/steps/2026-12-13-desktop-only.md, "Desktop button removed".)
+        var id: ObjectIdentifier?
+        if vd.device == nil, shown {
             id = VirtualDesktopSize.matched(asker: desktopAsker, newest: newestViewport, sent: Set(viewports.keys))
         }
         if let id, id != vd.device, let v = viewports[id], let size = deviceSize(v) {

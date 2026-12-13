@@ -267,12 +267,6 @@ final class PrivacyScreen {
         }
     }
 
-    /// A device stepped the Desktop to another stop (kind 47), after Sill moved the pointer there (StreamCoordinator's
-    /// nextDesktopDisplay; a test host's step moves nothing): rule 15's hide made again now.
-    func stepped() {
-        renew(.step)
-    }
-
     /// Sill moved the pointer to another display (the stage's warp home; called on the turn after the warp): rule 15's
     /// hide made again now.
     func warped() {

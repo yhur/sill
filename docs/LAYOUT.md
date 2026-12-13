@@ -188,8 +188,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `WindowCatalog` (polls windows only while a client is connected; no thumbnails, icons or
   installed apps in this fork, "Stage 5"; when its last look
   landed, `lookAge`; the Desktop's stops from that look, `desktopCandidates`,
-  the one shown, `display` and `desktopDisplayID`, the choice a device stepped
-  to and its span, `mainOnly` while locked, `mainDisplay` for the sound;
+  the one shown, `display` and `desktopDisplayID`, the choice (Blank Mac screen's first stop; no device steps
+  in this fork, kind 47 is dropped) and its span, `mainOnly` while locked, `mainDisplay` for the sound;
   DesktopDisplays; the native tab switches still to follow, `tabSwaps`, none
   from before a spell with no device), `DesktopDisplaysHook` (TEST ONLY: SILL_TEST_DISPLAYS, a
   synthetic host's stops in place of this Mac's), `CatalogLook` (whether a capture may be built from that
@@ -1077,8 +1077,9 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   result carried while the same browser lists it, forgotten once it leaves and when a browser is made
   again (`rowRecords`, `RowRecordKey`: the cable pulled, 2026-10-27); pure, checked with swiftc),
   `StreamScreen`
-  (landscape: top bar with Aa, Keyboard, Desktop and Settings at its trailing end, the window thumbnails, the
-  Apps drawer and the Menus button cut in docs/steps/2026-12-13-desktop-only.md, "Stage 4"; `DrawerRow`, the
+  (landscape: top bar with Aa, Keyboard and Settings at its trailing end, the window thumbnails, the
+  Apps drawer and the Menus button cut in docs/steps/2026-12-13-desktop-only.md, "Stage 4", the Desktop button
+  (and StreamClient's `tapDesktop`, its stops' dots, kind 47) in its "Desktop button removed"; `DrawerRow`, the
   connect screen's row; `WindowSessionObserver`, which tells `DeviceIdleTimer` which window shows a session; layout
   selection by size incl. Duo outer display, and `DuoLayout.phoneArrangement`,
   the idiom: which arrangement `.outerPortrait` draws; `DuoLayout.isPortrait`,
@@ -1102,7 +1103,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   row 1 (`buttonsBesideMenus`), the drawer above row 1, the pane at the
   picture's shape (`pane(video:)`) and its span (`trackpadSpan(video:)`); pure,
   `Tests/checks/phone-portrait`; since the desktop-only stage 4 the stream screen draws no strip, drawer,
-  dim or Menus button and Apps' slot in row 1 stays empty, and Larger Picture never applies, no window
+  dim or Menus button, row 1's first two slots stay empty (Apps', and one for the Desktop button, cut: Aa,
+  Keyboard and Settings in the last three), and Larger Picture never applies, no window
   streaming, though the layout keeps every rect for its check), `PhoneKeyboardLift` (a phone upright's rows
   over the person's software keyboard, from its real top, whatever its height:
   row 1, the thumbnails and the key row lifted together while the keyboard
