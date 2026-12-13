@@ -653,11 +653,13 @@ struct HostSettingsPanel: View {
                     // sound, whose Send Audio row says to update it.
                     if client.macHasSound {
                         RowDivider()
-                        Toggle(isOn: Binding(get: { client.soundMuted }, set: { client.setSoundMuted($0) })) {
-                            Text("Mute").foregroundStyle(Palette.text)
+                        // Desktop-only (Yoonseok, 2026-12-13): a switch whose on is sound, not "Mute", whose off was
+                        // read as silent. The same remembered mute underneath (`soundMuted`), the other way round.
+                        Toggle(isOn: Binding(get: { !client.soundMuted }, set: { client.setSoundMuted(!$0) })) {
+                            Text("Play Sound on This \(device)").foregroundStyle(Palette.text)
                         }
-                        .accessibilityLabel("Mute sound from \(mac)")
-                        .accessibilityInputLabels(["Mute", "Mute sound from \(mac)"])
+                        .accessibilityLabel("Play sound from \(mac) on this \(device)")
+                        .accessibilityInputLabels(["Play Sound", "Play sound from \(mac)"])
                         .rowFrame()
                         .id(Self.muteID)
                     }
@@ -1160,13 +1162,13 @@ struct HostSettingsPanel: View {
     /// the same; either way, that this device is muted while it is; for a Mac without sound (nil), what
     /// to update (no Mute row then). Each starts with "Beta.".
     static func sendAudioFooter(_ send: Bool?, muted: Bool, mac: String, device: String) -> String {
-        let mute = " Mute silences it on this \(device) alone; \(mac) keeps sending and playing it."
-            + (muted ? " This \(device) is muted." : "")
+        let mute = " Turn off Play Sound on This \(device) to silence it here alone; \(mac) keeps sending it."
+            + (muted ? " This \(device) plays no sound now." : "")
         switch send {
         case true?:
-            return "Beta. Every connected device hears what streams, and \(mac) keeps playing it too." + mute
+            return "Beta. Every connected device hears what streams." + mute
         case false?:
-            return "Beta. Turn this on to hear what streams on every connected device; \(mac) keeps playing it too." + mute
+            return "Beta. Turn this on to hear what streams on every connected device." + mute
         case nil:
             return "Beta. Update Sill on \(mac) to hear its sound on this \(device)."
         }
