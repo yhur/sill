@@ -20,7 +20,8 @@ import Foundation
 /// - **Kept** while a device shows it, and its grace (`graceSeconds`: Settings' 5 or 30 s, HostConfig.virtualDesktopWait)
 ///   after the last one stops; kept while locked, past its grace, until the unlock, and then its grace from the unlock (a
 ///   switch changed meanwhile waits for the unlock too). A grace changed meanwhile counts from the same last show.
-/// - **Removed** its grace after; when switched off (the Desktop first to the main display, the coordinator's); at once off
+/// - **Removed** its grace after; at once (spaced) when no device wants it (`wanted`: every device asks for the Mac's own
+///   screen, this fork's MacScreenChoice); when switched off (the Desktop first to the main display, the coordinator's); at once off
 ///   console (it would join the other user's displays); at Quit and when macOS removes it (the coordinator's, not
 ///   asked here). Its windows move first (DesktopWindowLedger).
 /// - **Never the main display beside a real screen** (open decision 7 (a); the 2026-11-12 build 1411 night's shape,
@@ -79,6 +80,10 @@ struct VirtualDesktopLife: Equatable {
         /// The real screens that work, as HeadlessDesktopPolicy.realDisplays counts them (macOS's stand-in and Sill's
         /// own are none; an asleep monitor counts). None: Sill's display is the headless one.
         var realScreens = 1
+        /// The session wants it (MacScreenChoice.virtualDesktopWanted, this fork's "The Mac's own screen in landscape"):
+        /// false while Blank Mac screen is on and every connected device asks for the Mac's own screen. Not wanted and not
+        /// shown, it goes now (spaced), not after its grace.
+        var wanted = true
     }
 
     enum Role: Equatable { case headless, virtualDesktop }
@@ -93,6 +98,8 @@ struct VirtualDesktopLife: Equatable {
         case offConsole
         /// It was the main display, and a real screen has worked `mainAfter`.
         case main
+        /// Every connected device asks for the Mac's own screen (`Seen.wanted` false; MacScreenChoice).
+        case macScreen
     }
 
     enum Change: Equatable {
@@ -179,6 +186,7 @@ struct VirtualDesktopLife: Equatable {
         if s.locked { return .keep(until: nil) }
         if !s.switchOn { return spaced(.remove(.switchedOff), now: now) }
         if s.shown { return .keep(until: nil) }
+        if !s.wanted { return spaced(.remove(.macScreen), now: now) }
         let end = max(lastShown ?? madeAt ?? now, unlockedAt ?? -Double.infinity) + graceSeconds
         return now >= end ? spaced(.remove(.grace), now: now) : .keep(until: end)
     }
@@ -229,6 +237,7 @@ struct VirtualDesktopLife: Equatable {
         case .switchedOff: return "turned off"
         case .offConsole: return "this session is off the console"
         case .main: return "it was the main display and a real screen works again"
+        case .macScreen: return "every device asks for this Mac's own screen"
         }
     }
 

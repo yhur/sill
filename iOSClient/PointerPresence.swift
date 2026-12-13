@@ -369,6 +369,12 @@ struct PadCursor: Equatable {
         cursor = Self.clamped(CGPoint(x: Double(cursor.x) + dx, y: Double(cursor.y) + dy))
     }
 
+    /// A mouse's pointer on the box that is the desktop (the pad over the picture while the picture is on an external
+    /// display): the cursor goes where it points, held to the edges.
+    mutating func place(_ p: CGPoint) {
+        cursor = Self.clamped(p)
+    }
+
     static func clamped(_ p: CGPoint) -> CGPoint {
         CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1))
     }

@@ -1706,6 +1706,7 @@ for session in 0..<5_000 {
                 }
             case .switchedOff: if s.switchOn { v("removal reasons", "removed as off while on") }
             case .offConsole: if !s.offConsole { v("removal reasons", "removed as off console while on it") }
+            case .macScreen: if s.wanted || s.shown { v("removal reasons", "removed as unwanted while wanted or shown") }
             case .main:
                 if !s.isMain || s.mainWanted || s.realScreens == 0 || (realSince.map { t - $0 < 2 - 1e-9 } ?? true) { v("removal reasons", "removed as main: \(s), real since \(String(describing: realSince))") }
             }

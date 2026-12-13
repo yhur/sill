@@ -370,6 +370,9 @@ final class StreamClient: ObservableObject {
     /// The last viewport the stream screen measured for its pane, before an external display's took its place
     /// (ExternalPicture.viewport): what goes to the Mac again when the display goes (`resendPaneViewport`). Main thread.
     var paneViewport: Viewport?
+    /// What the last viewport said of the Mac's own screen (`Viewport.macScreen`, MacScreen.asks), for the console line
+    /// at each change. Main thread.
+    var macScreenSaid: Bool?
 
     // The Mac's sound (kind 43; docs/audio-plan.md §7.5, StreamClient+Audio.swift, AudioOutput).
     /// This device's mute, the Settings panel's Mute switch (right under Send Audio; off by default): local, remembered
@@ -1969,9 +1972,10 @@ final class StreamClient: ObservableObject {
         return DeviceTLS.refusing(peerToPeer: false, queue: queue)
     }
 
-    /// This device's hello (kind 23): its version, build, protocol and name, built once. DEBUG:
+    /// This device's hello (kind 23): its version, build, protocol and name, and whether it asks for the Mac's own screen
+    /// as it connects (`macScreen`: `macScreenNow`, this fork's "The Mac's own screen in landscape"). DEBUG:
     /// `-SillHelloVersion <v>` replaces the version, for a host's device floor under test.
-    private static let helloPayload: Data = {
+    private static func helloPayload(macScreen: Bool?) -> Data {
         var version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         #if DEBUG
         if let v = UserDefaults.standard.string(forKey: "SillHelloVersion"), !v.isEmpty { version = v }
@@ -1980,8 +1984,22 @@ final class StreamClient: ObservableObject {
         // The codecs of the Mac's sound it plays: a Mac sends kind 43 only to a device that lists one.
         // No `files`: this fork takes no files from the Mac, so a Mac offers it none (FilePolicy.macOffers).
         return Wire.encode(Hello(appVersion: version, build: build, protocol: SillProtocol.current, device: ClientStatsReporter.deviceName,
-                                 audio: AudioCodec.devicePlays, offConsoleView: LockedMac.viewGeneration))
-    }()
+                                 audio: AudioCodec.devicePlays, offConsoleView: LockedMac.viewGeneration, macScreen: macScreen))
+    }
+
+    /// Whether this device asks for the Mac's own screen now (MacScreen.asks), for the hello: an iPhone whose window is
+    /// wider than tall, with no external display Sill has taken over. Nil off the main thread (UIKit's), or with no window
+    /// scene yet: the Mac takes the Virtual Desktop then, and the first viewport says.
+    static func macScreenNow() -> Bool? {
+        guard Thread.isMainThread else { return nil }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role != .windowExternalDisplayNonInteractive }   // the external display's (ExternalPicture)
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return nil }
+        let size = scene.coordinateSpace.bounds.size
+        let external = ExternalPicture.shared.takesPicture
+        return MacScreen.asks(phone: UIDevice.current.userInterfaceIdiom == .phone, onExternalDisplay: external,
+                              width: Double(size.width), height: Double(size.height))
+    }
 
     /// The hello, the first thing on every session connection, written straight to `c` before
     /// anything else can go out on it: a Mac with a device floor judges the device by its first
@@ -1993,11 +2011,13 @@ final class StreamClient: ObservableObject {
     /// winner before it becomes the session's (`adopt`). Never on a pairing connection, whose one
     /// message is kind 19. Older Macs skip it. Any thread.
     private func sendHello(on c: NWConnection) {
-        let message = StreamMessage(kind: .hello, timestamp: Date().timeIntervalSince1970, isKeyframe: false, payload: Self.helloPayload)
+        let payload = Self.helloPayload(macScreen: Self.macScreenNow())
+        let message = StreamMessage(kind: .hello, timestamp: Date().timeIntervalSince1970, isKeyframe: false, payload: payload)
         c.send(content: message.serialized(), completion: .contentProcessed { _ in })
         #if DEBUG
-        if let hello = Wire.decode(Hello.self, from: Self.helloPayload) {
-            print("hello: sent Sill \(hello.appVersion ?? "?") (\(hello.build ?? "?")), protocol \(hello.protocol ?? 0)")
+        if let hello = Wire.decode(Hello.self, from: payload) {
+            print("hello: sent Sill \(hello.appVersion ?? "?") (\(hello.build ?? "?")), protocol \(hello.protocol ?? 0)"
+                  + ", the Mac's own screen: \(hello.macScreen.map { $0 ? "asked" : "not asked" } ?? "unknown")")
         }
         #endif
     }

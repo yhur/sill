@@ -443,3 +443,111 @@ keeps playing. A Bluetooth headset that disconnects while muted is kept in the r
 connected at; one that macOS forgets keeps its mute in macOS's own state until the person unmutes it. A person who unmutes
 and mutes the held device again between two of Sill's looks (both listener calls coalesced) is not noticed, and Sill
 unmutes it at the end.
+
+## The Mac's own screen in landscape
+
+Yoonseok, 2026-12-13: "when no monitor is connected, for the landscape mode, don't use the virtual desktop". His choice:
+with no external monitor on the iPhone and the phone held sideways, the Mac's own main display streams as it is (no
+Virtual Desktop made, the Mac's screen not darkened, its resolution and arrangement untouched). Upright without a monitor
+stays as it was (Virtual Desktop at the phone's size, blanked); with a monitor nothing changes (Virtual Desktop at the
+monitor's size, blanked).
+
+**Design, as built.** The device says it; the Mac decides.
+- **The device** (`MacScreen.asks`, Sources/StreamProtocol/MacScreen.swift): an iPhone whose picture's space is wider than
+  tall (the viewport's `room`, else its panel) with no external display taking the picture (`ExternalPicture.takesPicture`)
+  asks for the Mac's own screen; an iPad never does (the request named the phone; one line to change). It says so in its
+  hello (`Hello.macScreen`, from its window scene's bounds as it connects, `StreamClient.macScreenNow`) and in every
+  viewport (`Viewport.macScreen`, `StreamClient.sendViewport`, read from the pane's space before an external display's
+  replaces it). A turn re-sends the viewport (the panel changes, 0.25 s after it settles), and a monitor attached or
+  gone re-sends it (`ExternalPicture.settle` → `resendPaneViewport`), so both carry the word. Both fields are optional:
+  an older host skips them, a host takes nil as false (docs/COMPATIBILITY.md). No kind, no new case.
+- **The Mac** (`MacScreenChoice`, Sources/SillHost/MacScreenChoice.swift, pure): each connected device's word
+  (`macScreenAsks`: from the hello, which StreamServer hands on through `onClientArriving` just before
+  `onClientConnected`, so it is known before the session counts for the darkening; then from each viewport). Only while
+  Blank Mac screen is on (BlankMacScreen.on); off, nothing here changes anything.
+  - The Virtual Desktop is wanted (`virtualDesktopWanted`) unless every connected device asks for the Mac's own screen
+    (one upright phone, one with a monitor, an iPad or an older device brings it back; no device: wanted, so the grace
+    counts as before).
+  - The stop (`stop`): wanted, BlankMacScreen.firstStop's choice (the Virtual Desktop's stop when none is chosen and it
+    is listed); not wanted, the main display (the choice cleared) while the Virtual Desktop's stop is chosen. Asked at the
+    Desktop's pick (kind 1, which replaces the bare `firstStop` call) and at every change of a device's word
+    (`followMacScreen`: a viewport, a device gone). To the Virtual Desktop: chosen, then the Desktop picked again, which
+    makes it at the asking device's size (as the switch turned on from a device does). To the main display: the choice
+    cleared, so the catalog's change restarts the Desktop on it (`followDesktopDisplay`).
+  - The Virtual Desktop no device wants goes now, not after its grace: VirtualDesktopLife's `Seen.wanted` false gives
+    `.remove(.macScreen)`, still spaced (3 s after its make, 10 changes a minute) and never while shown or locked. The
+    removal is the usual one (`takeVirtualDesktopAway`): the main display back (`endBlank`, 0.5 s for AppKit), the
+    windows to their homes, the display removed. A made Virtual Desktop no longer wanted is never arranged
+    (`lookAtBlankScreen`'s begin waits for `macScreenWantsVirtualDesktop`).
+  - The darkening (`darkens`, `counts`): a session whose device asks is DarkenPolicy's new `plain` session (counted among
+    the sessions, never darkening). While only plain sessions are connected the black is down at once, no wait or hold:
+    a turn sideways, an upright device leaving one sideways behind, a sideways device connecting during the wait after
+    the last one (line `Privacy: every device connected asks for this Mac’s own screen; this Mac’s screen is lit
+    again.`). A turn upright raises it at once (rule 5's raise, as at a connect). The last device leaving still waits as
+    before.
+  - The order in a viewport: the word, the darkening, the stop, then the Virtual Desktop's follow of the turn in place
+    (which then finds it no longer shown, so it does not resize the Virtual Desktop to the sideways shape first).
+- **A turn mid-session.** Sideways → upright: the darkening up at once (the phone briefly sees the built-in screen's
+  frozen picture under it), the Virtual Desktop made (about 0.4 s, then listed by ScreenCaptureKit) and the Desktop
+  restarted on it, then the windows moved onto it and the displays shifted (a display reconfiguration). Upright →
+  sideways: the Desktop restarts on the built-in screen at once and the darkening lifts, but the windows are still on the
+  Virtual Desktop until it goes (the phone sees the bare desktop for that moment), then the main display back, 0.5 s, the
+  windows home and the display removed (another reconfiguration). Each way is about 1 to 2 s of picture change plus
+  macOS's own reconfiguration blink; a turn within 3 s of the last make or removal waits for the spacing (the Desktop
+  shows the main display meanwhile). If that proves too costly: hold the switch on the Mac until the word has been steady
+  1 s (as the in-place follow does for a turn), so a quick look sideways changes nothing.
+
+**What changed.** Added Sources/StreamProtocol/MacScreen.swift and Sources/SillHost/MacScreenChoice.swift (pure),
+Tests/checks/mac-screen (README, module.txt, run.sh, main.swift, mutants.py). Viewport and Hello: `macScreen`.
+StreamServer: `onClientArriving`. StreamCoordinator: "The Mac's own screen" section (`macScreenWantsVirtualDesktop`,
+`followMacScreen`), `macScreenAsks` (hello, viewport, departure), the kind 1 stop, `darkenSessions` through
+`MacScreenChoice.counts`, `virtualDesktopSeen`'s `wanted`, the arrangement's guard. VirtualDesktopLife: `Seen.wanted`,
+`Why.macScreen`. DarkenPolicy: `plain` sessions and their lift; PrivacyScreen passes them. iOS: StreamClient (the hello's
+word, `macScreenSaid`), StreamClient+Viewport (each viewport's word, its console line), ExternalDisplay
+(`takesPicture`). Checks: `blank-screen`'s text pin of the first stop, `virtual-desktop`'s random sessions know the new
+reason. docs/LAYOUT.md, docs/COMPATIBILITY.md.
+
+**Only live, on Yoonseok's Mac with the phone** (Sill.app and the iPhone app built from this branch):
+1. Connect the phone held sideways, no monitor: Sill.log `Mac screen: ‹phone› asks for this Mac's own screen (held
+   sideways, no external display).`, then `Desktop: this Mac's own screen first as it is (no Virtual Desktop, not
+   darkened), asked by ‹phone›.`; no `Privacy: this Mac’s screen is dark…`, no Virtual Desktop made line, no `Blank Mac
+   screen:` line; the MacBook's screen stays lit at its own resolution and the phone shows it. Phone console (Debug):
+   `hello: sent … the Mac's own screen: asked`, `mac screen: asking for the Mac's own screen (an iPhone held sideways, no
+   external display).`
+2. Turn the phone upright: `Mac screen: ‹phone› asks for the Virtual Desktop.`, `Privacy: this Mac’s screen is dark while
+   a device is connected (1 display).`, `Desktop: Virtual Desktop (Blank Mac screen), asked by ‹phone›.`, the Virtual
+   Desktop's made line at the phone's upright size, `Blank Mac screen: the Virtual Desktop is the main display now …`.
+   Phone: `mac screen: asking for the Virtual Desktop (upright, or not an iPhone).`
+3. Turn it sideways again: `Mac screen: ‹phone› asks for this Mac's own screen …`, `Privacy: every device connected asks
+   for this Mac’s own screen; this Mac’s screen is lit again.`, `Desktop: this Mac's own screen as it is …`, then `Blank
+   Mac screen: ‹built-in› is the main display again (the Virtual Desktop goes).` and `Virtual Desktop: every device asks
+   for this Mac's own screen; moved N windows to ‹built-in› and removed it.`; every window back where it was.
+4. Attach the monitor to the phone (either way up): `Mac screen: ‹phone› asks for the Virtual Desktop.` and step 2's lines,
+   the Virtual Desktop at the monitor's size. Phone: `mac screen: asking for the Virtual Desktop (an external display shows
+   the picture).` Detach it while sideways: step 3's lines.
+5. Connect upright, then disconnect and reconnect sideways within 30 s: the reconnect goes to the main display
+   (`Desktop: this Mac's own screen first …`), and the Virtual Desktop goes.
+
+**Verified here.** `swift build -c release`; the iOS app's Release build for a generic device; the pure checks
+(`Tests/checks/run-all.sh`); `mac-screen`'s mutants. No host, Sill.app, virtual display or display configuration was run
+on this Mac.
+
+**Uncertain.** iPad excluded by choice (the request named the phone). The hello's word is read from the app's window scene
+on the main thread; a connection made off it says nothing and the first viewport says (the darkening may rise a moment
+at such a connect). Switching Blank Mac screen (the Virtual Desktop or darkening) on or off in Settings while a sideways
+phone streams does not re-count the darkening until the next word or connect. Several devices: the one stream follows
+the rule above (any device that does not ask brings the Virtual Desktop for all).
+
+**Later the same day: darkened after all, and the mouse on the whole phone.** Yoonseok, after trying the Mac's own screen:
+"the mac should not show the desktop due to the security since I'm not at the mac". `MacScreenChoice.darkens` is now
+always true: the Mac's own screen is darkened as every session's, and the device still sees the desktop, since the
+display capture leaves Sill's own windows out (the black among them). DarkenPolicy's `plain` sessions stay, counted as
+none; the lines above that say "not darkened" and "lit again" describe the first build only.
+
+The mouse through AssistiveTouch while the picture is on an external display (TrackpadView): AssistiveTouch's pointer
+cannot be held to the dotted box, nor hidden or moved by an app, so the whole phone window, inset 16 pt for the rounded
+corners, maps onto the desktop (`mouseMoved`), and a press anywhere in the window, the bar's buttons too, is the Mac's
+(`WindowMouseClicks`, which every other recognizer waits on; it fails at once for a finger). AssistiveTouch hands a
+press on as a finger's touch (`.direct`, no buttons), told apart by landing within 2 pt of the last live hover's place;
+the hover that a press ends may carry a bogus place, which made every second click a finger's (683 pt off), so only
+`.began`/`.changed` hovers and a drag's moves set it. The finger trackpad is unchanged.

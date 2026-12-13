@@ -174,6 +174,11 @@ final class ExternalPicture: ObservableObject {
         return paneHolder?.window?.windowScene
     }
 
+    /// Whether an external display takes Sill's picture: Sill has its scene (`display`), and taking it over is on. The
+    /// picture goes there as soon as a session's stream screen is hosted (`settle`), so a device never asks for the Mac's
+    /// own screen while one is attached (MacScreen.asks; the hello and every viewport read this).
+    var takesPicture: Bool { Self.enabled && display != nil }
+
     /// `v`, a viewport for `client`, as the Mac should have it: the display's while the picture shows there (its
     /// points held to `maxSide`, its shape, its rate, its screen; the Aa scale and the pointer flag as they were),
     /// else `v` itself.

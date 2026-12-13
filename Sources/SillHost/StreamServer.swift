@@ -230,6 +230,10 @@ final class StreamServer {
     /// A device's hello (kind 23), the first of its connection, once it is registered. Called on the
     /// network queue.
     var onClientHello: ((NWConnection, Hello) -> Void)?
+    /// The hello the device gate read before a client is registered (every TLS door's, and the plain door's above floor
+    /// "0"), just before `onClientConnected`: what the coordinator must know before the session counts (this fork's
+    /// `Hello.macScreen`, MacScreenChoice, read before the darkening would rise). Called on the network queue.
+    var onClientArriving: ((NWConnection, Hello) -> Void)?
     /// A device's link changed (LinkJudge, docs/remote-bundle-plan.md §6): behind, stalled, fine again,
     /// fine because the stream restarted at another quality (`reset`), or the same state once its
     /// carried rate is first measured. Called on the network queue, from the once-a-second sweep and
@@ -1016,6 +1020,7 @@ final class StreamServer {
                     guard self.register(client) else { return }
                     print("Client connected: \(connection.endpoint)")
                     self.receiveLoop(client)
+                    if let hello { self.onClientArriving?(connection, hello) }
                     self.onClientConnected?(connection, client.route, client.link)
                     if let hello { self.took(hello, from: client) }
                 }
@@ -1126,6 +1131,7 @@ final class StreamServer {
         }
         guard register(client) else { return }
         receiveLoop(client)
+        if let hello { onClientArriving?(connection, hello) }
         onClientConnected?(connection, route, client.link)
         admitted()
         if let hello { took(hello, from: client) }

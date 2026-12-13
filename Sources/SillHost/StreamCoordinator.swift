@@ -264,6 +264,9 @@ package final class StreamCoordinator {
     private var viewports: [ObjectIdentifier: Viewport] = [:]
     private var newestViewport: ObjectIdentifier?
     private var desktopAsker: ObjectIdentifier?
+    /// Each connected device's word on the Mac's own screen (`Hello.macScreen`, then each `Viewport.macScreen`;
+    /// MacScreenChoice.asks), this fork's "The Mac's own screen in landscape". A device without one is not asking.
+    private var macScreenAsks: [ObjectIdentifier: Bool] = [:]
     /// Sill's display's refresh rate as it came up (its mode's; a test host's said one): the Desktop's rate is held to it
     /// while the Desktop shows it (`streamRate`, VirtualDesktopSize.refreshHeld).
     private var headlessHz: Double?
@@ -809,6 +812,7 @@ package final class StreamCoordinator {
                 self.viewports[id] = nil
                 if self.newestViewport == id { self.newestViewport = nil }
                 if self.desktopAsker == id { self.desktopAsker = nil }
+                self.macScreenAsks[id] = nil
                 // The Virtual Desktop's matched device left: its size stays, until the device the make's rule names next
                 // asks for the Desktop on it (adoptVirtualDesktopDevice), or it is made again (plan §5).
                 if self.virtualDesktopNow?.device == id { self.virtualDesktopNow?.device = nil }
@@ -835,6 +839,8 @@ package final class StreamCoordinator {
                 // Darken this Mac's screen: the last session that darkens leaving starts its wait (a dropped connection's
                 // the old cover, run 9).
                 self.darkenSessions(departure: departure)
+                // This fork's Mac's own screen: the devices left may want the other (MacScreenChoice.stop).
+                if !self.connections.isEmpty { self.followMacScreen(asker: nil) }
                 // A 120 Hz device left a 60 Hz one behind: come down to its rate. The restart takes
                 // the flip too (select's commit), so a device that leaves costs one.
                 if self.active != .none, self.catalog.clientCount > 1, self.streamRate(for: self.active) != self.fps {
@@ -938,6 +944,18 @@ package final class StreamCoordinator {
         // A device's hello names it before its first stats (a second later): the card shows
         // "iPad (iPad14,1)" from the first moment instead of an address. Its stats replace it, as
         // they always did; a remote device keeps its paired name meanwhile.
+        // This fork's Mac's own screen (MacScreenChoice): the device's word as it connects, before its registration below
+        // counts its session for the darkening (each Task runs on the main actor in the order it was made).
+        server.onClientArriving = { [weak self] connection, hello in
+            let id = ObjectIdentifier(connection)
+            let asks = MacScreenChoice.asks(hello.macScreen)
+            let name = SafeText.label(hello.device ?? "")
+            Task { @MainActor in
+                guard let self else { return }
+                self.macScreenAsks[id] = asks
+                if asks, self.blankOn { print(MacScreenChoice.askedLine(device: name.isEmpty ? "a device" : name, asks: true)) }
+            }
+        }
         server.onClientHello = { [weak self] connection, hello in
             let id = ObjectIdentifier(connection)
             // A device that shows the off-console view (docs/off-console-plan.md): its hello is read after its first
@@ -1227,9 +1245,12 @@ package final class StreamCoordinator {
 
     /// Darken this Mac's screen (PrivacyScreen): the registered sessions now, away from home and at home, those the
     /// Mac no longer serves (`revoked`) left out; at a departure, how it ended (StreamServer's, run 9).
+    /// A session of a device that asks for the Mac's own screen never darkens (MacScreenChoice: DarkenPolicy's `plain`), and
+    /// the black is down at once while only such sessions are connected; asked again at each change of a device's word.
     private func darkenSessions(departure: DarkenPolicy.Departure? = nil) {
-        let live = routes.filter { !revoked.contains($0.key) }.values
-        darken.sessions(away: live.filter(\.isAway).count, home: live.filter { !$0.isAway }.count, departure: departure)
+        let live = routes.filter { !revoked.contains($0.key) }
+        let n = MacScreenChoice.counts(on: blankOn, sessions: live.map { (away: $0.value.isAway, asks: macScreenAsks[$0.key] ?? false) })
+        darken.sessions(away: n.away, home: n.home, plain: n.plain, departure: departure)
     }
 
     /// Not if you unlocked it here meanwhile counts only while Darken this Mac's screen is on: the darkening is what tells
@@ -1774,12 +1795,17 @@ package final class StreamCoordinator {
             }
             // The Desktop asked by this device: Sill's own display, if one is made for it, is this device's size.
             if source == .desktop { desktopAsker = ObjectIdentifier(connection) }
-            // Blank Mac screen (BlankMacScreen.firstStop): with no stop chosen, the Desktop starts on the Virtual Desktop,
-            // made at this device's size before its capture is built.
-            if source == .desktop, let first = BlankMacScreen.firstStop(on: blankOn, chosen: catalog.desktopDisplayUUID,
-                                                                         virtualDesktopStop: catalog.virtualDesktopStop) {
-                catalog.chooseDesktopDisplay(first)
-                print("Desktop: \(VirtualDesktopWords.name) first (Blank Mac screen), asked by \(deviceName(connection)).")
+            // Blank Mac screen (BlankMacScreen.firstStop, through MacScreenChoice.stop): with no stop chosen, the Desktop
+            // starts on the Virtual Desktop, made at this device's size before its capture is built; while every device asks
+            // for the Mac's own screen (an iPhone held sideways, no external display), on the main display as it is.
+            if source == .desktop {
+                let wanted = macScreenWantsVirtualDesktop
+                let stop = MacScreenChoice.stop(on: blankOn, wanted: wanted, chosen: catalog.desktopDisplayUUID,
+                                                virtualDesktopStop: catalog.virtualDesktopStop)
+                if stop != .keep { catalog.chooseDesktopDisplay(stop == .virtualDesktop ? DesktopDisplays.virtualDesktopChoice : nil) }
+                // On the main display already (nothing chosen) for a device that asks for it: said all the same.
+                let said: MacScreenChoice.Stop = stop == .keep && blankOn && !wanted && catalog.desktopDisplayUUID == nil ? .mainDisplay : stop
+                MacScreenChoice.stopLine(said, device: deviceName(connection), first: true).map { print($0) }
             }
             // The device's own request (StreamClient's window list: the Desktop at a connection's start or once the
             // Mac stopped it, and after a move what it watched), or nothing.
@@ -1872,6 +1898,16 @@ package final class StreamCoordinator {
             viewport = v
             let before = viewports[id]
             viewports[id] = v; newestViewport = id      // Sill's own display is sized to a device's (VirtualDesktopSize)
+            // This fork's Mac's own screen (MacScreenChoice): a turn, or an external display coming or going, changed the
+            // device's word: the stop follows before the Virtual Desktop would follow the turn in place.
+            let asks = MacScreenChoice.asks(v.macScreen)
+            if macScreenAsks[id] != asks {
+                let first = macScreenAsks[id] == nil
+                macScreenAsks[id] = asks
+                if blankOn, !(first && !asks) { print(MacScreenChoice.askedLine(device: deviceName(connection), asks: asks)) }
+                darkenSessions()   // its word: a plain session or a darkening one now
+                followMacScreen(asker: id)
+            }
             virtualDesktopViewport(v, before: before, from: id)   // the Virtual Desktop follows its matched device's space (rule A)
             clientFPS[id] = v.fps ?? 60
             // The flip its connection made waited for this, its rate (`flipAwaits`): the restart the
@@ -4045,6 +4081,8 @@ package final class StreamCoordinator {
         s.isMain = !testVirtualDesktop && headlessDisplay.map { $0.displayID != 0 && CGMainDisplayID() == $0.displayID } ?? false
         // Blank Mac screen: main because Sill made it so (BlankMacScreen), not by accident: the never-main rule stands aside.
         s.mainWanted = blankArranged != nil && blankArranged?.virtualDesktop == headlessDisplay?.displayID
+        // This fork's Mac's own screen: not wanted while every device asks for it (MacScreenChoice), so it goes now.
+        s.wanted = macScreenWantsVirtualDesktop
         // A test host's screens are SILL_TEST_DISPLAYS' stops, unless SILL_TEST_HEADLESS scripts them.
         if testVirtualDesktop, testHeadlessFile == nil, let stops = catalog.testDisplays {
             s.realScreens = stops.filter { $0.role == .screen && $0.online }.count
@@ -4570,6 +4608,45 @@ package final class StreamCoordinator {
         }
     }
 
+    // MARK: The Mac's own screen (this fork; MacScreenChoice, docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in landscape")
+    //
+    // A device that asks for the Mac's own screen (an iPhone held sideways, no external display) is streamed the main display
+    // as it is while every connected device asks: no Virtual Desktop, no darkening, no change to the displays. Main actor.
+
+    /// The session wants the Virtual Desktop (MacScreenChoice.virtualDesktopWanted): Blank Mac screen off, no device, or a
+    /// device that does not ask for the Mac's own screen.
+    private var macScreenWantsVirtualDesktop: Bool {
+        MacScreenChoice.virtualDesktopWanted(on: blankOn, asks: connections.keys.map { macScreenAsks[$0] ?? false })
+    }
+
+    /// A device's word changed (`asker`, nil: a device left): the Desktop's stop as MacScreenChoice.stop has it now. To the
+    /// Virtual Desktop: chosen, then the Desktop picked again, which makes it at the asking device's size (as its switch
+    /// turned on from a device does, `virtualDesktopSwitched`). To the main display: the choice cleared, so the catalog's
+    /// change restarts the Desktop on it (`followDesktopDisplay`), and the Virtual Desktop goes now, spaced
+    /// (VirtualDesktopLife's `.macScreen`: the main display back, the windows home, the display removed). Then its rule looked
+    /// at, either way.
+    private func followMacScreen(asker: ObjectIdentifier?) {
+        let stop = MacScreenChoice.stop(on: blankOn, wanted: macScreenWantsVirtualDesktop, chosen: catalog.desktopDisplayUUID,
+                                        virtualDesktopStop: catalog.virtualDesktopStop)
+        let who = asker.map { deviceName(id: $0) } ?? "the devices left"
+        switch stop {
+        case .keep:
+            break
+        case .virtualDesktop:
+            if let asker { desktopAsker = asker }
+            catalog.chooseDesktopDisplay(DesktopDisplays.virtualDesktopChoice)
+            MacScreenChoice.stopLine(stop, device: who, first: false).map { print($0) }
+            if active == .desktop, !placeholderStreams, !lockReading.locked {
+                Task { @MainActor in await self.handlePick(.desktop) }
+                return
+            }
+        case .mainDisplay:
+            catalog.chooseDesktopDisplay(nil)
+            MacScreenChoice.stopLine(stop, device: who, first: false).map { print($0) }
+        }
+        lookAtVirtualDesktop()
+    }
+
     // MARK: Blank Mac screen (this fork; BlankMacScreen, docs/steps/2026-12-13-desktop-only.md, "Blank Mac screen")
     //
     // While a device streams the Virtual Desktop, it is this Mac's main display, with the windows of the real screens on it,
@@ -4594,7 +4671,8 @@ package final class StreamCoordinator {
         case .none:
             break
         case .begin:
-            guard blankTried != id else { return }
+            // A Virtual Desktop no device wants any more (MacScreenChoice) is going: never arranged.
+            guard blankTried != id, macScreenWantsVirtualDesktop else { return }
             blankTried = id
             beginBlank()
         case .end:

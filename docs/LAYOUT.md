@@ -27,7 +27,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `room`, `ViewportRoom`: the picture's room with Sill's controls hidden, which tells the
   Mac a turn from a tap on Full Screen, and since 2026-11-25 its `screen`, `ViewportScreen`: the screen the picture
   is on, its pixels held upright, its pixels a point and whether it is an iPhone's, from which a Mac makes an
-  iPhone's Virtual Desktop pixel for pixel),
+  iPhone's Virtual Desktop pixel for pixel; this fork's `macScreen`, with the hello's, below),
   `ClientStats` (with `lateSince`, a host's count of a device's late sound
   packets, which never traps, and `recording`, true while the device records the
   stream, display only, #284), `CursorShapeBlob`, and `ViewportBounds` (what a
@@ -128,7 +128,10 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `checked()`, what a host acts on), sent only to a host whose
   `WindowList.pencil` is 1 or more (docs/pencil-pressure-plan.md). Viewport.swift's
   `CursorKind` is kind 50 (host → device, just before each kind 14: whether the
-  cursor is one of macOS's standard ones; 50, not 46, which the camera holds).
+  cursor is one of macOS's standard ones; 50, not 46, which the camera holds). `MacScreen.swift` — this fork's device rule for
+  `Viewport.macScreen` and `Hello.macScreen` (docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in
+  landscape"): an iPhone held sideways with no external display asks for the Mac's own screen, `asks`; pure,
+  `Tests/checks/mac-screen`.
 - `Sources/SillHost/` — the `SillHostCore` library. `StreamCoordinator` (main
   actor; owns the pipeline, switches sources on client request, raises the
   picked window in regular mode (never on the virtual display), applies
@@ -402,6 +405,13 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `Tests/checks/blank-screen`; the coordinator carries it out, StreamCoordinator.swift's "Blank Mac screen":
   `lookAtBlankScreen`, `beginBlank`, `endBlank`, `bringRealScreenWindows`, `configureOrigins` with `.forAppOnly`, and
   WindowCatalog's `audioDisplay`, the sound on a real screen),
+  `MacScreenChoice` (this fork, docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in landscape": while
+  Blank Mac screen is on and every device asks for the Mac's own screen, the Desktop on the main display as it is,
+  no Virtual Desktop, no darkening: the device's word, `asks`; whether the Virtual Desktop is wanted,
+  `virtualDesktopWanted`, which VirtualDesktopLife's `wanted` takes; the Desktop's stop, `stop`; which sessions darken,
+  `darkens` and `counts`, DarkenPolicy's `plain` sessions; the lines; pure, `Tests/checks/mac-screen`; the coordinator
+  carries it out, StreamCoordinator.swift's "The Mac's own screen": `macScreenAsks` from the hello, StreamServer's
+  `onClientArriving`, and each viewport, `followMacScreen`, `darkenSessions`),
   `HostShutdown` (signal
   sources + atexit, installed only with the flag in the CLI, always in the app;
   `releaseForQuit` for the app's Quit; `installKeyRelease` for the CLI's

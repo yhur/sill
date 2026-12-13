@@ -280,7 +280,7 @@ check(before("endBlank(", "displays.remove(.desktop)", in: coordinator, after: "
       "the headless display's removal: the main display back first")
 check(coordinator.contains("CGCompleteDisplayConfiguration(config, .forSession)"), "the arrangement lasts the login session at most (.forSession: .forAppOnly answered 1006)")
 check(!coordinator.contains(".permanently)"), "never a permanent display configuration")
-check(coordinator.contains("BlankMacScreen.firstStop(on: blankOn, chosen: catalog.desktopDisplayUUID"), "the first stop at a device's pick of the Desktop")
+check(coordinator.contains("let stop = MacScreenChoice.stop(on: blankOn, wanted: wanted, chosen: catalog.desktopDisplayUUID,"), "the first stop at a device's pick of the Desktop (BlankMacScreen.firstStop through MacScreenChoice.stop)")
 check(before("bringVirtualDesktopWindowsBack(to: b)", "lookAtBlankScreen()", in: coordinator, after: "private func makeVirtualDesktop("),
       "after a make: the arrangement's look")
 check(before("bringRealScreenWindows(onto: vd)", "Self.configureOrigins(origins)", in: coordinator, after: "private func beginBlank()"),

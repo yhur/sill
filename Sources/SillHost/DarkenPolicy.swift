@@ -438,6 +438,9 @@ package enum DarkenPolicy {
         /// The sessions registered now (cut off ones not counted), away from home and at home.
         private(set) var away = 0
         private(set) var home = 0
+        /// The sessions that never darken (this fork's MacScreenChoice: a device that asks for the Mac's own screen with
+        /// Blank Mac screen on), counted among `sessions` alone.
+        private(set) var plain = 0
         /// The screens to cover now (rule 13).
         private(set) var screens = 0
         /// This Mac's console as SessionLock's gate reads it.
@@ -503,7 +506,7 @@ package enum DarkenPolicy {
         }
 
         /// Every session registered now.
-        var sessions: Int { away + home }
+        var sessions: Int { away + home + plain }
         /// The sessions that darken (rule 2).
         var counting: Int { (DarkenPolicy.counts(scope, away: true) ? away : 0) + (DarkenPolicy.counts(scope, away: false) ? home : 0) }
         /// Rule 3: the screens are to be dark (the windows up unless rule 4 lowers them for the lock screen).
@@ -540,13 +543,26 @@ package enum DarkenPolicy {
         /// The registered sessions changed (a connect, a departure, a move): how many are away and at home now.
         /// `dropped`: a departure that was a dropped connection (`DarkenPolicy.dropped`, run 9), whose wait lasts
         /// `dropWait` with Stay dark 30 seconds if a connection drops on.
-        mutating func sessions(away: Int, home: Int, dropped: Bool = false, at now: Double) -> [Action] {
+        /// `plain`: the sessions that never darken (this fork's MacScreenChoice: a device that asks for the Mac's own screen).
+        /// While one is connected and none that darkens, the black is down at once, no wait or hold (its device streams this
+        /// Mac's own screen and must see it lit): the last darkening session becoming plain (a turn), or leaving one behind,
+        /// or a plain one connecting during the wait, as a change of scope lifts it (rule 9).
+        mutating func sessions(away: Int, home: Int, plain: Int = 0, dropped: Bool = false, at now: Double) -> [Action] {
             let darkBefore = wantsDark, countingBefore = counting
             self.away = max(0, away)
             self.home = max(0, home)
+            self.plain = max(0, plain)
             guard !quitting else { return [] }
             var out: [Action] = []
-            if counting > 0 {
+            if counting == 0, self.plain > 0, countingBefore > 0 || pending {
+                // This fork's Mac's own screen: lit now, a wait or a hold under way ended.
+                waitingSince = nil
+                holdingSince = nil
+                displaysHoldSince = nil
+                lockFollows = false
+                waitDropped = false
+                if up { out.append(.line(Words.macScreen)) }
+            } else if counting > 0 {
                 if waitingSince != nil || holdingSince != nil || displaysHoldSince != nil {
                     let left = lightsAtKey
                     waitingSince = nil
@@ -1087,6 +1103,7 @@ package enum DarkenPolicy {
         package static let litByKey = "Privacy: someone pressed a key or clicked on this Mac after the last device left; its screen is lit again, and nothing locks."
         package static let lit = "Privacy: this Mac’s screen is lit again."
         package static let switchedOff = "Privacy: Darken this Mac’s screen is off; this Mac’s screen is lit again."
+        package static let macScreen = "Privacy: every device connected asks for this Mac’s own screen; this Mac’s screen is lit again."
         package static let noneCounts = "Privacy: Darken this Mac’s screen changed, and no device it darkens for is connected; this Mac’s screen is lit again."
         package static let noScreen = "Privacy: this Mac has no screen to darken now; its screen is lit again."
         package static let quitting = "Privacy: Sill is quitting; this Mac’s screen is lit again."

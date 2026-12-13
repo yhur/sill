@@ -1,0 +1,16 @@
+# Compiled as one module by ../module.py, each file's `import StreamProtocol` dropped, with main.swift. MacScreenChoice and
+# what it uses (BlankMacScreen.firstStop, with DesktopWindowLedger.isOn that BlankMacScreen names); VirtualDesktopLife for
+# its `wanted` and `.macScreen`; DarkenPolicy (with HostConfig, VirtualDesktopSize, LockPolicy and PrivacyPolicy, as the
+# darken check compiles it) for its `plain` sessions and `chose`. StreamProtocol for MacScreen.asks and the two fields.
+flags: -package-name sill
+Sources/StreamProtocol/*.swift
+Sources/SillHost/HostConfig.swift
+Sources/SillHost/VirtualDesktopSize.swift
+Sources/SillHost/LockPolicy.swift
+Sources/SillHost/PrivacyPolicy.swift
+Sources/SillHost/DarkenPolicy.swift
+Sources/SillHost/DesktopWindowLedger.swift
+Sources/SillHost/WindowRestore.swift
+Sources/SillHost/BlankMacScreen.swift
+Sources/SillHost/VirtualDesktopLife.swift
+Sources/SillHost/MacScreenChoice.swift

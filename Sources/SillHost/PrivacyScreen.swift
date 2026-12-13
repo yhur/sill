@@ -199,10 +199,10 @@ final class PrivacyScreen {
     /// The registered sessions now (cut off ones left out), away from home and at home. At a connect the coordinator
     /// calls this before it declares the connect's user activity, so a sleeping panel lights up black (rule 5). At a
     /// departure, how it ended (StreamServer's `Departure`, run 9): a dropped connection keeps the old cover.
-    func sessions(away: Int, home: Int, departure: DarkenPolicy.Departure? = nil) {
+    func sessions(away: Int, home: Int, plain: Int = 0, departure: DarkenPolicy.Departure? = nil) {
         let now = now()
         if state.scope != .off { run(state.screens(screenIDs().count, at: now)) }
-        run(state.sessions(away: away, home: home, dropped: departure.map(DarkenPolicy.dropped) ?? false, at: now))
+        run(state.sessions(away: away, home: home, plain: plain, dropped: departure.map(DarkenPolicy.dropped) ?? false, at: now))
     }
 
     /// The switches, at once (`setTarget`).

@@ -123,12 +123,18 @@ public struct Hello: Codable, Sendable, Equatable {
     /// host offers it the files its person sends and answers its pick. Nil from every device before: a host
     /// sends it neither kind.
     public var files: Int?
+    /// This fork (docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in landscape"): `Viewport.macScreen` as the
+    /// device stands while it connects, so a Mac knows before the session registers (and before its darkening would rise)
+    /// whether this device asks for the Mac's own screen. Its viewports carry it from then on. Nil from every device before
+    /// it, and from one that could not tell: a Mac takes it as false. An older host skips the key unharmed.
+    public var macScreen: Bool?
 
     public init(appVersion: String? = nil, build: String? = nil, protocol: Int? = nil, device: String? = nil,
-                audio: [String]? = nil, offConsoleView: Int? = nil, files: Int? = nil) {
+                audio: [String]? = nil, offConsoleView: Int? = nil, files: Int? = nil, macScreen: Bool? = nil) {
         self.appVersion = appVersion; self.build = build; self.protocol = `protocol`; self.device = device
         self.audio = audio
         self.offConsoleView = offConsoleView
         self.files = files
+        self.macScreen = macScreen
     }
 }

@@ -25,8 +25,20 @@ extension StreamClient {
         // external display stops showing the picture; a re-send of one already sent (the pointer flag's) only
         // updates its flag.
         if v.screen == nil { paneViewport = v } else { paneViewport?.localCursor = v.localCursor }
+        // The Mac's own screen or the Virtual Desktop (MacScreen.asks; this fork's "The Mac's own screen in landscape"): an
+        // iPhone held sideways with no external display showing the picture asks for the Mac's own screen. Read from the
+        // pane's space before an external display's takes its place, so a turn and the display coming or going carry it.
+        let external = ExternalPicture.shared.takesPicture
+        let shape = v.room ?? ViewportRoom(width: v.width, height: v.height)
+        let asks = MacScreen.asks(phone: UIDevice.current.userInterfaceIdiom == .phone, onExternalDisplay: external,
+                                  width: shape.width, height: shape.height)
+        #if DEBUG
+        if macScreenSaid != asks { print(MacScreen.line(asks: asks, onExternalDisplay: external)) }
+        #endif
+        macScreenSaid = asks
         // While an external display shows the picture, the Mac sizes to the display, not the pane (ExternalPicture).
         v = ExternalPicture.shared.viewport(v, for: self)
+        v.macScreen = asks
         // The screen the picture is on (2026-11-25): a Mac makes an iPhone's Virtual Desktop pixel for pixel from it.
         if v.screen == nil { v.screen = Self.screenFacts().flatMap { ViewportBounds.screen($0) } }
         lastViewport = v
@@ -80,6 +92,7 @@ extension StreamClient {
         localCursorState.pending = nil
         lastViewport = nil
         paneViewport = nil
+        macScreenSaid = nil
     }
 
     /// The picture moved to an external display or back (ExternalPicture.settle), or the display changed: the Mac
