@@ -143,6 +143,10 @@ package final class StreamCoordinator {
     /// This Mac's own keyboard and trackpad kept from it while a device is connected (LocalInputMask), and the count of
     /// sessions it goes by.
     private let inputMask = LocalInputMask()
+    /// The devices that draw the pointer from the Mac's position while they move it (PointerEcho), and whether the
+    /// picture running now was started with the Mac's pointer drawn into it.
+    private var echoTakers: Set<ObjectIdentifier> = []
+    private var pipelineCursorIn = false
     private var inputMaskSessions = 0
     private func lookAtInputMask() {
         inputMask.set(blankForReal && LocalInputMask.allowed && inputMaskSessions > 0 && !lockReading.locked && !shuttingDown)
@@ -891,6 +895,7 @@ package final class StreamCoordinator {
                 // Lock this Mac when the last device leaves: every registered session counts, and only those (a
                 // pairing connection, one the device gate refuses and one an update's hold sends away never are).
                 self.privacy.sessions(count)
+                self.echoTakers = self.echoTakers.filter { self.connections[$0] != nil }
                 self.inputMaskSessions = count
                 self.lookAtInputMask()
                 // SessionLock looks once a second while someone watches, and at once as the first comes.
@@ -1003,6 +1008,18 @@ package final class StreamCoordinator {
         }
         server.onClientHello = { [weak self] connection, hello in
             let id = ObjectIdentifier(connection)
+            if PointerEcho.takes(hello.pointerEcho), StreamServer.pointerEchoOn {
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.echoTakers.insert(id)
+                    // The picture running with the Mac's pointer drawn in: started again without it (never changed on
+                    // a running capture, which wedged it on macOS 27).
+                    if self.pipelineCursorIn, self.active == .desktop, !self.switching {
+                        print("Pointer: \(self.deviceName(id: id)) draws it from the Mac's position; the picture starts again without it.")
+                        await self.select(.desktop)
+                    }
+                }
+            }
             if SideApp.takes(hello.side) {
                 Task { @MainActor in
                     guard let self else { return }
@@ -3107,7 +3124,9 @@ package final class StreamCoordinator {
             // This fork: `defaults write com.tosshub.sill.mac cursorInPicture -bool true` draws the Mac's own pointer into
             // the picture, for a device that shows it on an external display and draws no arrow there. Read at each
             // capture start, never changed on a running stream (WindowCapture.start: that wedged it on macOS 27).
-            let cursorInPicture = UserDefaults.standard.bool(forKey: "cursorInPicture")
+            // Left out for a device that draws the pointer from the Mac's position itself (PointerEcho).
+            let cursorInPicture = UserDefaults.standard.bool(forKey: "cursorInPicture") && echoTakers.isEmpty
+            pipelineCursorIn = cursorInPicture
             try await capture.start(filter: filter, width: width, height: height, fps: fps, showsCursor: cursorInPicture, sourceRect: sourceRect,
                                     scaleWords: CaptureScale.words(knob: captureScale, displayScale: displayScale))
         } else {

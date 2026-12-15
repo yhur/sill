@@ -1600,7 +1600,7 @@ struct StreamScreen: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(33))
                 guard zoom.zoom.isZoomed, client.sideShown == nil, touchMode == .trackpad || RawMouse.shared.active,
-                      let at = client.pointerFeedState.anchor else { last = nil; continue }
+                      let at = (client.echoHeard ? client.macTruth : nil) ?? client.pointerFeedState.anchor else { last = nil; continue }
                 if at != last {
                     last = at
                     zoom.followTrackpadPointer(at, videoSize: client.videoSize, screenScale: screenScale)

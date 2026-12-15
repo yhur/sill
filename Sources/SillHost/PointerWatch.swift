@@ -55,8 +55,12 @@ final class PointerWatch: @unchecked Sendable {   // every stored var is under `
 
         /// The kind 26 for the device `client`, whose input messages the host has read `seen` of:
         /// nil while it drives the pointer (it is sent nothing then); x and y only while inside.
-        func report(for client: ObjectIdentifier, seen: Int) -> MacPointer? {
-            guard controller != .client(client) else { return nil }
+        /// `echo`: the device asked to be told while it drives too (PointerEcho): the same position, marked `echo`.
+        func report(for client: ObjectIdentifier, seen: Int, echo: Bool = false) -> MacPointer? {
+            if controller == .client(client) {
+                guard echo else { return nil }
+                return inside ? MacPointer(x: x, y: y, inside: true, seen: seen, echo: true) : MacPointer(inside: false, seen: seen, echo: true)
+            }
             return inside ? MacPointer(x: x, y: y, inside: true, seen: seen) : MacPointer(inside: false, seen: seen)
         }
     }
@@ -181,10 +185,13 @@ final class PointerWatch: @unchecked Sendable {   // every stored var is under `
     /// false`, so sampling faster there sends nothing: the sample that sees the pointer leave still
     /// tells them, and the next tick sees it come back. At a frame rate the tick keeps up with (33
     /// fps and below), a sampler would sample less often than the tick.
+    /// `echo`: a device that draws its own driving from these samples is sent them (PointerEcho): at least
+    /// `PointerEcho.hz` times a second then, whatever the stream's rate.
     static func samplerInterval(moving: Bool, inside: Bool, watched: Bool, frameInterval: Double,
-                                tickInterval: Double) -> Double? {
-        guard moving, inside, watched, frameInterval < tickInterval else { return nil }
-        return frameInterval
+                                tickInterval: Double, echo: Bool = false) -> Double? {
+        let every = echo ? min(frameInterval, 1 / PointerEcho.hz) : frameInterval
+        guard moving, inside, watched, every < tickInterval else { return nil }
+        return every
     }
 
     /// One sample: one read of the pointer (the scripted one on a synthetic host), judged by

@@ -167,6 +167,8 @@ final class StreamServer {
         var audioUnsent = 0
         /// Its hello said it shows an app beside the monitor (`Hello.side`, SideApp): it is sent kinds 200, 202 and 203.
         var takesSide = false
+        /// Its hello asked for the pointer's position while it moves it itself (`Hello.pointerEcho`, PointerEcho).
+        var takesEcho = false
         /// The app's frames handed to its connection and not taken yet (`sideCap`), and whether it waits for a keyframe.
         var sideUnsent = 0
         var sideWaitsKeyframe = true
@@ -339,6 +341,9 @@ final class StreamServer {
     /// pointer is sampled every frame interval of the stream instead of at the tick, when that is
     /// more often (PointerWatch.samplerInterval). On `queue`.
     private var pointerSampler: DispatchSourceTimer?
+    /// PointerEcho's switch on this Mac: on unless `defaults write com.tosshub.sill.mac pointerEcho -bool false` (then every
+    /// device is served as before, the pointer in the picture if `cursorInPicture` says so). Read once.
+    static let pointerEchoOn = UserDefaults.standard.object(forKey: "pointerEcho") as? Bool ?? true
     private var pointerSamplerInterval = 0.0
 
     /// On `queue`: one sample of the Mac's pointer, and to every ready device that is not moving it a
@@ -363,8 +368,9 @@ final class StreamServer {
         }
         var sent = Set<ObjectIdentifier>()
         var watched = false
+        var echoed = false
         for (id, client) in clients where client.connection.state == .ready && !client.evicted {
-            guard let report = reading.report(for: id, seen: client.inputsRead) else {
+            guard let report = reading.report(for: id, seen: client.inputsRead, echo: client.takesEcho) else {
                 client.lastPointer = nil
                 continue
             }
@@ -375,10 +381,12 @@ final class StreamServer {
             client.connection.send(content: data, completion: .contentProcessed { _ in })   // not counted as inflight
             client.lastSentAt = now
             Stats.shared.bump("ptr.sent")
+            if report.echo == true { echoed = true; Stats.shared.bump("ptr.echo") }
             sent.insert(id)
         }
+        if !echoed { echoed = clients.values.contains { $0.takesEcho && $0.connection.state == .ready && !$0.evicted } }
         let every = PointerWatch.samplerInterval(moving: reading.moving, inside: reading.inside, watched: watched,
-                                                 frameInterval: watch.frameInterval, tickInterval: Self.tickInterval)
+                                                 frameInterval: watch.frameInterval, tickInterval: Self.tickInterval, echo: echoed)
         setPointerSampler(interval: every)
         return sent
     }
@@ -1381,6 +1389,7 @@ final class StreamServer {
         client.audioCodec = AudioCodec.choose(offered: hello.audio)
         client.viewsOffConsole = (hello.offConsoleView ?? 0) >= LockedMac.viewGeneration
         client.takesSide = SideApp.takes(hello.side)
+        client.takesEcho = PointerEcho.takes(hello.pointerEcho) && Self.pointerEchoOn
         updateAudioListeners()
         onClientHello?(c, hello)
     }

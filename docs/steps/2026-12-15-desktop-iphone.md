@@ -241,3 +241,23 @@ device is connected, as it is not Sill's.
 
 Later the same day: "on portrait no monitor mode, keep the 16:9 ratio". `SoloDesktop` is 1600 × 900 points at 2× now, both
 ways held (one size, so a turn still resizes nothing).
+
+## The pointer drawn from the Mac's own position
+
+Yoonseok, 2026-12-15: the mouse "jumps a lot", on the home Wi-Fi too (round trip about 5 ms), less with the iPhone's
+trackpad or a Logitech Bolt mouse than with a Bluetooth one. Found: this Mac draws its pointer into the picture
+(`cursorInPicture`), so the pointer moved only when a frame came (9 to 44 a second in the log, uneven). He ruled out a
+pointer the device guesses ("이중화하면 서로 안 맞는 경우가 많이"); the Mac's position stays the only one.
+- `PointerEcho` (Pointer.swift): a device says `Hello.pointerEcho`; the Mac then sends it kind 26 while it moves the
+  pointer itself too, marked `MacPointer.echo`, sampled at 120 Hz while it moves (PointerWatch's `report` and
+  `samplerInterval`, StreamServer's `takesEcho`), and starts the picture without its pointer (`echoTakers`,
+  `pipelineCursorIn`: a running picture with it is started again). `defaults write com.tosshub.sill.mac pointerEcho -bool
+  false` serves every device as before. `ptr.echo` counts them in the status line.
+- The iPhone (StreamClient): every kind 26 gives `macTruth`, for drawing alone, never the feed's (the pad's cursor was
+  once re-seeded from reports on an external display and clicked beside itself). `renderPointer`: on an external display
+  the sprite is the Mac's position; on the phone its own sprite's rules first, and the Mac's position where those show
+  nothing while a mouse or the trackpad moved it last. The zoomed picture follows it.
+- Not done: the mouse's handlers off the main thread; the app shown beside the monitor keeps its pointer in its picture.
+On his iPhone and monitor, home Wi-Fi: the picture started "cursor out", `ptr.echo` up to 83 a second (median 28), and
+Yoonseok: "마우스는 빨라졌어". pointer-control's list of known kinds now has 200 to 204 (it failed on them since the app
+beside the monitor).

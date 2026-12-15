@@ -131,11 +131,15 @@ public struct Hello: Codable, Sendable, Equatable {
     /// This fork: `SideApp.generation` from a device that shows an app beside the monitor (kinds 200–204). Nil from
     /// every other: a host sends it none of them.
     public var side: Int?
+    /// This fork: `PointerEcho.generation` from a device that draws the pointer where the Mac says it is while it moves
+    /// it itself (kind 26 with `echo`). Nil from every other: a host sends it kind 26 as before.
+    public var pointerEcho: Int?
 
     public init(appVersion: String? = nil, build: String? = nil, protocol: Int? = nil, device: String? = nil,
                 audio: [String]? = nil, offConsoleView: Int? = nil, files: Int? = nil, macScreen: Bool? = nil,
-                side: Int? = nil) {
+                side: Int? = nil, pointerEcho: Int? = nil) {
         self.side = side
+        self.pointerEcho = pointerEcho
         self.appVersion = appVersion; self.build = build; self.protocol = `protocol`; self.device = device
         self.audio = audio
         self.offConsoleView = offConsoleView

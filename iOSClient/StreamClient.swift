@@ -316,6 +316,11 @@ final class StreamClient: ObservableObject {
     /// Where the sprite's tip goes, a fraction of the video frame, or nil to hide it: the display
     /// view's `setPointer`, set by `StreamView.wirePointer`. Up to 120 times a second. Main thread.
     var onPointerChange: ((CGPoint?) -> Void)?
+    /// PointerEcho, main thread: the Mac sends this device the pointer's position while it moves it too (heard once on
+    /// this session), where the Mac has it (a fraction of the picture; nil: off it), and whether a mouse moved it last.
+    var echoHeard = false
+    var macTruth: CGPoint?
+    var rawMouseLast = false
     /// Something that may move the Mac's caret is about to go to the Mac: a click or a key going down
     /// (TextInputRules.movesCaret), whichever view sent it, a pick, a launch, a window's button, a menu
     /// item or a gesture. Called before it is queued, so what the stream screen's input view sends of a
@@ -2044,7 +2049,9 @@ final class StreamClient: ObservableObject {
         return Wire.encode(Hello(appVersion: version, build: build, protocol: SillProtocol.current, device: ClientStatsReporter.deviceName,
                                  audio: AudioCodec.devicePlays, offConsoleView: LockedMac.viewGeneration, macScreen: macScreen,
                                  // An iPhone shows an app beside the monitor (SideApp, kinds 200–204).
-                                 side: UIDevice.current.userInterfaceIdiom == .phone ? SideApp.generation : nil))
+                                 side: UIDevice.current.userInterfaceIdiom == .phone ? SideApp.generation : nil,
+                                 // An iPhone draws the pointer where the Mac says it is (PointerEcho).
+                                 pointerEcho: UIDevice.current.userInterfaceIdiom == .phone ? PointerEcho.generation : nil))
     }
 
     /// Whether this device asks for the Mac's own screen now (MacScreen.asks), for the hello: an iPhone whose window is
@@ -3754,6 +3761,12 @@ final class StreamClient: ObservableObject {
         case .mouseMove, .mouseButton, .mouseWheel: guard MouseButtons.hostTakesRaw(hostButtons) else { return }
         default: break
         }
+        // PointerEcho: whether a mouse moved the pointer last (its sprite is the Mac's position then), or a touch.
+        switch event {
+        case .mouseMove, .mouseButton, .mouseWheel: rawMouseLast = true
+        case .pointer: rawMouseLast = false
+        default: break
+        }
         // Every input passes here, a hover and a flick's coast included.
         lastInputAt = ProcessInfo.processInfo.systemUptime
         if byPerson {
@@ -3899,7 +3912,16 @@ final class StreamClient: ObservableObject {
         // The picture on an external display: the Mac draws its own pointer into the picture there (its
         // `cursorInPicture` setting, this fork's), so this device draws none over it, whatever moves the pointer
         // (the pad, AssistiveTouch's mouse, the Mac's own trackpad).
-        onPointerChange?(ExternalPicture.shared.active ? nil : presence.sprite(now: now))
+        if echoHeard {
+            // The Mac's own position (PointerEcho): all there is on an external display; on this device's screen under
+            // its own sprite's rules, and where those show nothing, while a mouse or the trackpad moves it.
+            let external = ExternalPicture.shared.active
+            let own = external ? nil : presence.sprite(now: now)
+            let shows = external || rawMouseLast || presence.origin == .trackpad
+            onPointerChange?(own ?? (shows && presence.streaming ? macTruth : nil))
+        } else {
+            onPointerChange?(ExternalPicture.shared.active ? nil : presence.sprite(now: now))
+        }
         // Q1's flip: one re-render when the trackpad's pointer is due to go. Never while the linger
         // is off (its end is then nil), and never again once that time has passed.
         lingerRender?.cancel()
@@ -3969,6 +3991,8 @@ final class StreamClient: ObservableObject {
     /// late report of it outlives the reset. Main thread.
     private func resetPointerFeed() {
         pointerFeed.reset()
+        echoHeard = false
+        macTruth = nil
         queue.async {
             self.pointerFeed.reset()
             #if DEBUG
@@ -3976,7 +4000,7 @@ final class StreamClient: ObservableObject {
             self.pointerRestatementLoggedAt = -.infinity
             self.pointerHeard = false
             #endif
-            DispatchQueue.main.async { self.renderPointer() }
+            DispatchQueue.main.async { self.echoHeard = false; self.macTruth = nil; self.renderPointer() }
         }
         renderPointer()
     }
@@ -4030,8 +4054,19 @@ final class StreamClient: ObservableObject {
         // trackpad the pointer's one driver, so the Mac's reports are not followed. Followed, they re-seeded the
         // pad's cursor at every stroke, move and click from a position that came back off, and the cursor jumped
         // and clicked beside where it showed (seen on an iPhone 15 Pro, iOS 27.2.1, on the Virtual Desktop).
-        if pictureOnExternalDisplay { return }
         guard let report = Wire.decode(MacPointer.self, from: data) else { return }
+        // PointerEcho: where the Mac has the pointer, for drawing alone. Never the feed's (which seeds the pad's cursor
+        // and judges who moved it), so nothing this device sends starts from it.
+        let truth = report.position.map { CGPoint(x: $0.x, y: $0.y) }
+        let echo = report.echo == true
+        DispatchQueue.main.async {
+            if echo { self.echoHeard = true }
+            guard self.echoHeard, self.macTruth != truth else { return }
+            self.macTruth = truth
+            self.renderPointer()
+        }
+        if echo { return }
+        if pictureOnExternalDisplay { return }
         let sentOnSession = link.inputsOnSession
         let movePending = pendingMove != nil
         let position = report.position.map { CGPoint(x: $0.x, y: $0.y) }

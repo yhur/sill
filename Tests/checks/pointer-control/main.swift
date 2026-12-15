@@ -366,6 +366,8 @@ let known: [(StreamMessageKind, UInt8)] = [
     (.pairingWanted, 21), (.goodbye, 22), (.hello, 23), (.macMenu, 24), (.pressMenuItem, 25), (.macPointer, 26),
     (.fetchMenu, 27), (.gesture, 28), (.clipboard, 32), (.fileChunk, 34), (.audio, 43), (.keyframeRequest, 44), (.pen, 45),
     (.nextDisplay, 47), (.fileTransfer, 49), (.cursorKind, 50), (.unknown, 255),
+    // This fork's app beside the monitor (SideApp).
+    (.sideApps, 200), (.sidePick, 201), (.sideParameterSets, 202), (.sideFrame, 203), (.sideKeyframeRequest, 204),
 ]
 for (kind, raw) in known {
     check(kind.rawValue == raw && StreamMessageKind(rawValue: raw) == kind, "kind \(raw) is \(kind)")
@@ -375,7 +377,7 @@ for raw in UInt8.min...UInt8.max where !known.contains(where: { $0.1 == raw }) {
     let header = Data([raw]) + Data(count: 9) + Data([0, 0, 0, 3])
     if StreamMessageKind(rawValue: raw) != nil || StreamMessage.parseHeader(header)?.kind != .unknown { unknownRaw.append(raw) }
 }
-check(unknownRaw.isEmpty, "every other kind (29–31, 33, 35…42, 46, 48, 51…254) is unknown to this build: \(unknownRaw)")
+check(unknownRaw.isEmpty, "every other kind (29–31, 33, 35…42, 46, 48, 51…199, 205…254) is unknown to this build: \(unknownRaw)")
 let message = StreamMessage(kind: .macPointer, timestamp: 1_790_000_000.25, isKeyframe: false, payload: Wire.encode(over)).serialized()
 let header = StreamMessage.parseHeader(message)
 check(message.first == 26 && header?.kind == .macPointer && header?.payloadLength == message.count - StreamMessage.headerLength

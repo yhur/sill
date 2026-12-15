@@ -27,9 +27,14 @@ public struct MacPointer: Codable, Hashable, Sendable {
     /// device that has sent more on the connection since drops it: it was built before the host read
     /// that device's latest input (§3.3). Nil counts as 0.
     public var seen: Int?
+    /// This fork (`PointerEcho`): true on a report sent to the device that is itself moving the pointer, which asked for
+    /// them in its hello (`Hello.pointerEcho`). Such a report is where the Mac has the pointer after that device's own
+    /// input, so the device draws it there and never drops it for `seen`. Nil from every host before it and on every
+    /// other report.
+    public var echo: Bool?
 
-    public init(x: Double? = nil, y: Double? = nil, inside: Bool? = nil, seen: Int? = nil) {
-        self.x = x; self.y = y; self.inside = inside; self.seen = seen
+    public init(x: Double? = nil, y: Double? = nil, inside: Bool? = nil, seen: Int? = nil, echo: Bool? = nil) {
+        self.x = x; self.y = y; self.inside = inside; self.seen = seen; self.echo = echo
     }
 
     /// A fraction as the wire carries it: 4 decimal places.
@@ -41,4 +46,17 @@ public struct MacPointer: Codable, Hashable, Sendable {
         guard inside == true, let x, let y, x.isFinite, y.isFinite else { return nil }
         return (x, y)
     }
+}
+
+/// This fork (docs/steps/2026-12-15-desktop-iphone.md, "The pointer drawn from the Mac's own position"; Yoonseok,
+/// 2026-12-15): a device whose mouse sends only its travel (RawMouse) cannot know where the Mac put the pointer, so the
+/// Mac's pointer was drawn into the picture and moved only as fast and as evenly as frames came. A device that says
+/// `Hello.pointerEcho` is sent kind 26 while it moves the pointer too (`MacPointer.echo`), sampled up to `hz` times a
+/// second, and the Mac leaves its pointer out of the picture. The Mac's position stays the only one: the device draws it
+/// and guesses nothing.
+public enum PointerEcho {
+    public static let generation = 1
+    public static func takes(_ said: Int?) -> Bool { (said ?? 0) >= 1 }
+    /// How often the Mac samples its pointer for a device that takes the echo, while it moves.
+    public static let hz = 120.0
 }
