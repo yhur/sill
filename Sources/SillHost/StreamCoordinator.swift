@@ -4920,6 +4920,32 @@ package final class StreamCoordinator {
     private var blankDeviceTypedAt = -Double.infinity
     private static let blankLitHold = 15.0
 
+    /// The Virtual Desktop took a new size in place while real screens mirror it: macOS left the mirrors at the old size
+    /// (measured 2026-12-15 after 1920×1080 → 1200×900: the built-in screen's bounds still 1920×1080 and mirroring
+    /// nothing, the Dock's window 1920×1080, so the Dock lay under the picture's foot; Yoonseok: "the screen is just
+    /// above the dock and dock is missing"). The mirror is made again, undone first if that alone leaves it so.
+    @discardableResult
+    private func refreshMirror() -> Bool {
+        guard !blankMirrored.isEmpty, let vd = blankArranged?.1 else { return false }
+        let screens = blankMirrored
+        func stale() -> Bool {
+            let size = CGDisplayBounds(vd).size
+            return screens.contains { CGDisplayBounds($0).size != size || CGDisplayMirrorsDisplay($0) != vd }
+        }
+        guard stale() else { return false }
+        var outcome = DisplayArrange.apply(.mirror(screens, of: vd))
+        var how = "made again"
+        if stale() {
+            _ = DisplayArrange.apply(.unmirror(screens))
+            outcome = DisplayArrange.apply(.mirror(screens, of: vd))
+            how = "undone and made again"
+        }
+        blackMirrors()
+        print("Blank Mac screen (mirror trial): the Virtual Desktop has a new size, and the mirror was \(how) \(outcome.words); "
+              + (stale() ? "the mirrors are still at the old size." : "the mirrors are at its size."))
+        return true
+    }
+
     /// The mirror trial's end: the colour tables back, the mirrors undone. True when it was mirrored.
     private func endMirror(why: String) -> Bool {
         guard !blankMirrored.isEmpty else { return false }
@@ -5275,7 +5301,16 @@ package final class StreamCoordinator {
                                                         hz: cameHz, backing: backing, pixelForPixel: pixelForPixel(size)) { print(line) }
             desktopFollow?.took(size, at: now)
             if target.virtualDesktop { publishSettings() }
+            // The mirror made again changes the displays once more: the capture built right after it took the old size
+            // (the log, 2026-12-15 21:00:30: the Virtual Desktop at 1600×900, "Capture started: 2400×1800 ... filter
+            // (1200.0, 900.0)", the picture in a 4:3 frame on his iPad). So a moment for it, and one more look after.
+            let mirroredAgain = refreshMirror()
+            if mirroredAgain { try? await Task.sleep(for: .milliseconds(400)) }
             await restartDesktopOnVirtualDesktop(size)
+            if mirroredAgain {
+                try? await Task.sleep(for: .seconds(1))
+                if !shuttingDown, active == .desktop { await followDesktopDisplay(look: true) }
+            }
         case .fellBack(let failure, _):
             if let line = VirtualDesktopSize.followLine(device: name, why: why, from: from, to: size, step: .inPlace, outcome: outcome,
                                                         backing: backing) { print(line) }

@@ -405,3 +405,41 @@ area and make the trackpad larger"): the button row is 36 pt tall, 4 pt above th
 was 50, 10 and 10), which gives the pad 26 pt more.
 
 Upright, a Tab button after Keyboard (Yoonseok: "add TAB button next the keyboard icon"): a tap sends Tab down and up.
+
+The iPad upright was not the iPhone's after all (Yoonseok: "the ipad portrait screen area is toucheable while iphone
+allows only zoom in/out"): `layouts` gave `.innerPortrait`, an iPad's whole screen, the halves at `.regular`; only the
+narrow `.outerPortrait` read `phoneArrangement`. Both draw `.phone` now.
+
+An iPad upright keeps 16:9 (Yoonseok: "the screen size can be 16:9 for ipad portrait area. that is better since the
+portrait is shorter"): `SoloDesktop.uprightShape` is 4:3 on an iPhone and 16:9 on an iPad, for the desktop asked for and
+for the picture's place.
+
+An iPad on its side, no monitor, the software keyboard up (Yoonseok: "move the desktop area up above and hiding top
+area"): `keyboardLift` is how far a docked keyboard covers the screen, and `landscape` moves the picture's area up by
+it, under the bar, which stays. Built; to be tried on yPad.
+
+Then "cover the top bar and place the bottom of screen on the edge of keyboard": the lift is from the fitted picture's
+bottom edge (the panel as it lies unlifted, `restPanel`) to the keyboard's top, and the lifted area is drawn over the bar.
+
+Then "make the screen smaller to fit in the height": `keyboardFit` also scales the picture's area down until the whole
+picture fits between the status bar and the keyboard, its bottom on the keyboard's edge.
+
+And his last word on the iPad's keyboard on its side: the bar goes up away, the picture is the screen's width less a 56 pt
+bar each side with its foot on the keyboard, a scroll bar at the left brings its top down (`keyboardScroll`), and the
+touch mode's button is at the right (`keyboardBars`). The fit to the height is gone again. Built; to be tried on yPad.
+
+His screenshots of it, zoomed in: the picture's foot was under the keyboard. Zoomed, the picture fills its panel, taller
+than the fitted picture whose foot `keyboardFit` put on the keyboard; it takes the panel's foot while zoomed
+(`zoomedNow`, from the zoom's model). Built; to be tried.
+
+Two findings of his with the fits: (1) "on the external monitor the dock is present, but on the iphone/ipad screen
+without the monitor, the screen is just above the dock and dock is missing". Measured on the Mac then (the Virtual
+Desktop followed in place from 1920×1080 to 1200×900): the built-in screen's bounds still 1920×1080 and
+CGDisplayMirrorsDisplay 0, the Dock's window 1920×1080. `refreshMirror` after an in-place follow makes the mirror
+again (undone first if needed) and says what it found. Not yet seen to bring the Dock back. (2) An app shown alone was
+under the keyboard: `keyboardFit` took the desktop's picture size; it takes the app's (`sideVideoSize`) now.
+
+`refreshMirror` brought the Dock back (the log 21:00:17 and 21:00:30: "the mirrors are at its size"; the Dock's window
+1600×900 on screen), and broke the capture: started right after it, it took the old size (filter 1200×900 on a
+1600×900 display), the picture in a 4:3 frame with bands (his "why does it have the envelop?"). Now 400 ms after the
+mirror, the restart, and a second look a second later. Built; to be seen in the next follow's lines.

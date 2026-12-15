@@ -259,6 +259,18 @@ enum ScreenSpace {
 }
 
 /// The stream screen's arrangement: sideways, upright on an iPad, or a phone's upright layout.
+/// An iPad on its side with its software keyboard up and no monitor (StreamScreen's `keyboardFit`): whether the picture
+/// is lifted, its size against its usual one, how far up its area moves, the room it shows in (the screen's y, from
+/// under the status bar to the keyboard's top) and how much taller than that room the picture is.
+private struct KeyboardFit: Equatable {
+    var active = false
+    var scale: CGFloat = 1
+    var lift: CGFloat = 0
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+    var overflow: CGFloat = 0
+}
+
 enum ScreenLayout: Hashable {
     case landscape, portrait, phone
 }
@@ -285,6 +297,89 @@ extension View {
 
 struct StreamScreen: View {
     @ObservedObject var client: StreamClient
+    /// Where the software keyboard is (the iPad on its side lifts its picture over it: `keyboardLift`).
+    @ObservedObject private var keyboardFrame = KeyboardFrameMonitor.shared
+    /// An iPad on its side with no monitor, its software keyboard docked at the foot: how far the picture moves up, so
+    /// that its bottom edge sits on the keyboard's top; it goes over the bar, its top out of sight (Yoonseok,
+    /// 2026-12-15: "on ipad landscale no monitor mode, when the soft keyboard pops up, move the desktop area up above
+    /// and hiding top area", then "cover the top bar and place the bottom of screen on the edge of keyboard"). The
+    /// picture is fitted in the middle of its panel (`restPanel`, as it lies with no lift). Zero otherwise: no
+    /// keyboard, a floating one, a monitor, an iPhone.
+    /// Then "make the screen smaller to fit in the height", and then his last word on it, which this is: "when moving
+    /// the screen up, move the top bar up away. and reduce the screen width to leave one control icon sized vertical
+    /// bars on left and the right. on right, have the trackpad/touch control. on left, have a long scroll bar to move
+    /// the screen up and down since the screen is not showing whole height". So: the bar goes, the picture is as wide
+    /// as the screen less `keyboardBar` each side, its bottom on the keyboard's edge, and what of it is above the
+    /// screen's top comes down with the scroll bar (`keyboardScroll`: 0, the picture's foot on the keyboard).
+    private var keyboardFit: KeyboardFit {
+        guard DuoLayout.barStays, !external.active, keyboardShown, let frame = keyboardFrame.frame, restPanel.height > 0 else { return KeyboardFit() }
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window, frame.maxY >= window.bounds.height - 1 else { return KeyboardFit() }
+        // An app shown alone in the desktop's place has its own picture and shape (Yoonseok, 2026-12-15: "for the App
+        // display ... the taken resolution seems larger so placed under the keyboard").
+        let video = client.sideShown != nil && client.sideVideoSize != .zero ? client.sideVideoSize : client.videoSize
+        // Zoomed, the picture fills its whole panel, which is taller than the picture fitted in it: the panel's foot
+        // goes on the keyboard then (his screenshots, 2026-12-15: zoomed in, "the bottom of screen area is covered so I
+        // can't see what's typed in"; the fitted picture's foot was on the keyboard and the panel's 70 pt under it).
+        let known = video.width > 0 && video.height > 0 && !zoomedNow
+        let high = known ? min(restPanel.height, restPanel.width * video.height / video.width) : restPanel.height
+        let wide = known ? high * video.width / video.height : restPanel.width
+        let top = window.safeAreaInsets.top, bottom = frame.minY
+        guard high > 0, wide > 0, bottom > top, restPanel.midY + high / 2 > bottom else { return KeyboardFit() }
+        let scale = min(1, max(0.1, (window.bounds.width - 2 * Self.keyboardBar) / wide))
+        let overflow = max(0, high * scale - (bottom - top))
+        let scroll = min(max(0, keyboardScroll), overflow)
+        return KeyboardFit(active: true, scale: scale, lift: (restPanel.midY + high * scale / 2 - bottom - scroll).rounded(),
+                           top: top, bottom: bottom, overflow: overflow)
+    }
+    private static let keyboardBar: CGFloat = 56
+    /// How far the lifted picture is brought down from its foot on the keyboard, and the drag's start.
+    @State private var keyboardScroll: CGFloat = 0
+    @State private var keyboardScrollFrom: CGFloat?
+    /// Whether the picture is zoomed, as the zoom's model last said (it is held, not watched: `zoom`).
+    @State private var zoomedNow = false
+
+    /// The two bars beside the lifted picture: the scroll bar at the left, the touch mode at the right. `origin`: this
+    /// view's on the screen, as the fit's room is the screen's.
+    private func keyboardBars(_ fit: KeyboardFit, size: CGSize, origin: CGPoint) -> some View {
+        let top = fit.top - origin.y, height = max(0, fit.bottom - fit.top)
+        let seen = height + fit.overflow > 0 ? height / (height + fit.overflow) : 1
+        let thumb = min(height, max(44, height * seen)), travel = max(1, height - thumb)
+        let up = fit.overflow > 0 ? min(max(0, keyboardScroll), fit.overflow) / fit.overflow : 0
+        let mode = TouchMode.stored(touchModeRaw)
+        return ZStack(alignment: .topLeading) {
+            ZStack(alignment: .top) {
+                Capsule().fill(Color.white.opacity(0.10)).frame(width: 6, height: height)
+                Capsule().fill(Color.white.opacity(fit.overflow > 0 ? 0.55 : 0.2)).frame(width: 10, height: thumb)
+                    .offset(y: (1 - up) * travel)
+            }
+            .frame(width: Self.keyboardBar, height: height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    let from = keyboardScrollFrom ?? min(max(0, keyboardScroll), fit.overflow)
+                    keyboardScrollFrom = from
+                    keyboardScroll = min(max(0, from - drag.translation.height * fit.overflow / travel), fit.overflow)
+                }
+                .onEnded { _ in keyboardScrollFrom = nil })
+            .accessibilityLabel("Move the picture up and down")
+            .offset(x: 0, y: top)
+
+            Button { touchModeRaw = mode.other.rawValue } label: {
+                Image(systemName: mode.barSymbol)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(Palette.text)
+                    .frame(width: Self.keyboardBar, height: Self.keyboardBar)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Touch mode: \(mode.title). Tap to change.")
+            .offset(x: size.width - Self.keyboardBar, y: top + (height - Self.keyboardBar) / 2)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+    /// The landscape panel's frame on the screen while nothing lifts it.
+    @State private var restPanel: CGRect = .zero
     @State private var keyboardShown = false
     /// Modifiers held down by the portrait key row until the next key, character or click uses
     /// them. Lives up here so rotating the iPad does not drop a half-typed shortcut: while no key row is on
@@ -1480,7 +1575,11 @@ struct StreamScreen: View {
             landscape(bar: .compact, width: size.width, fold: posture.info(in: size), screen: size, hidden: hidden,
                       room: room, preview: preview)
         case .innerPortrait:
-            portrait(metrics: .regular, hidden: hidden, room: room, preview: preview)
+            // A wide upright window (an iPad's whole screen) draws the phone's arrangement too: it kept the halves,
+            // whose picture takes a finger (Yoonseok, 2026-12-15: "the ipad portrait screen area is toucheable while
+            // iphone allows only zoom in/out"), because only the narrow case below read `phoneArrangement`.
+            portrait(metrics: DuoLayout.phoneArrangement ? .phone : .regular, largerKeyboard: largerKeyboard,
+                     hidden: hidden, room: room, preview: preview)
         case .outerPortrait:
             portrait(metrics: DuoLayout.phoneArrangement ? .phone : .compact, largerKeyboard: largerKeyboard,
                      hidden: hidden, room: room, preview: preview)
@@ -1557,14 +1656,36 @@ struct StreamScreen: View {
                             } : nil,
                             sideDesktop: true, sideHomeIsDesktop: alone)
         let sideOn = sideOffered && !alone && client.sideShown != nil
+        let fit = preview ? KeyboardFit() : keyboardFit
         return ZStack(alignment: .top) {
             // The desktop's side stays under the app, covered by it and as it was: its input view keeps the hardware
             // keyboard. Not hidden or closed to touches by SwiftUI: with `allowsHitTesting(false)` the input view gave
             // the keyboard up, and no key reached the Mac while an app was shown (the Mac's log, 2026-12-15: 0 keys in
             // each minute an app was shown). The catcher below, drawn after it, takes every touch instead.
             VStack(spacing: 0) {
-                if !hidden, !sideOn { topBar.transition(chromeTransition) }
+                // Lifted over the keyboard (`keyboardFit`), the bar is away, up off the screen.
+                if !hidden, !sideOn {
+                    topBar.transition(chromeTransition)
+                        .offset(y: fit.active ? -240 : 0)
+                        .opacity(fit.active ? 0 : 1)
+                        .allowsHitTesting(!fit.active)
+                }
                 contentArea(screen: screen, hidden: hidden, room: room, preview: preview)
+                    .scaleEffect(fit.scale)
+                    .offset(y: -fit.lift)
+                    .zIndex(fit.active ? 1 : 0)
+            }
+            // The keyboard's coming and going moves it; the scroll bar's drag does not wait for an animation.
+            .animation(.easeOut(duration: 0.25), value: fit.active)
+            .onChange(of: fit.active) { _, _ in keyboardScroll = 0; keyboardScrollFrom = nil }
+            .onReceive(zoom.objectWillChange) { _ in
+                DispatchQueue.main.async { let now = zoom.zoom.isZoomed; if now != zoomedNow { zoomedNow = now } }
+            }
+            .onAppear { zoomedNow = zoom.zoom.isZoomed }
+            .overlay {
+                if fit.active {
+                    GeometryReader { g in keyboardBars(fit, size: g.size, origin: g.frame(in: .global).origin) }
+                }
             }
             // Solo: the bar over the picture, in from the left at the swipe from the left edge (`showChrome`), away
             // again five seconds later, at a swipe back along it or at a pick.
@@ -1743,6 +1864,8 @@ struct StreamScreen: View {
             .overlay(streamShape(hidden).strokeBorder(Color.white.opacity(hidden ? 0 : 0.09), lineWidth: 1))
             // The panel itself, inside the padding: the size the host fits the Mac window to.
             .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { panelSize = $0 })
+            // Where it lies, for the lift over the keyboard: read only while nothing lifts it.
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { if !keyboardFit.active { restPanel = $0 } })
             .streamPanelFrame()
             // 8 pt all round; full screen, the room (the panel's frame is the room, in this area's space).
             .padding(hidden ? EdgeInsets(top: room.minY, leading: room.minX, bottom: max(0, screen.height - room.maxY),

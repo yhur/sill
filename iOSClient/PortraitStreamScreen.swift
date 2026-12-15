@@ -507,10 +507,12 @@ struct PortraitStreamScreen: View {
         var picture = still.frame(video: client.videoSize)
         if !external.active {
             let most = size.height - L.bottom - rowHeight - rowClear - L.minTrackpad - L.underPicture - layout.picture.minY
-            picture = CGRect(x: layout.picture.minX, y: layout.picture.minY, width: layout.picture.width,
-                             height: max(layout.picture.height, min((layout.picture.width * 3 / 4).rounded(.down), most)))
+            // An iPad's is 16:9 (Yoonseok, 2026-12-15: "the screen size can be 16:9 for ipad portrait area. that is
+            // better since the portrait is shorter"): SoloDesktop.uprightShape, the desktop's own shape there.
+            let tall = (layout.picture.width / SoloDesktop.uprightShape).rounded(.down)
+            picture = CGRect(x: layout.picture.minX, y: layout.picture.minY, width: layout.picture.width, height: min(tall, most))
         }
-        let padTop = max(layout.picture.maxY, picture.maxY) + L.underPicture
+        let padTop = picture.maxY + L.underPicture
         // (Yoonseok, later the same day: "when the keyboard is hidden on the portrait, make the trackpad bigger to take
         // that space": the pad reaches down to the buttons wherever they are.)
         let padFoot = buttonsY - rowClear

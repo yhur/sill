@@ -186,7 +186,9 @@ enum SoloDesktop {
     /// Held upright: 4:3 at the same height, 1200 × 900 points (Yoonseok, 2026-12-15: "on portrait mode, make the
     /// screen 4:3 ratio"), so the picture is taller on the screen and its text larger. A turn makes the Mac's
     /// Virtual Desktop anew at the other size.
-    static let uprightWidth = 1200.0
+    /// An iPad upright keeps 16:9 (Yoonseok, the same day: "the screen size can be 16:9 for ipad portrait area. that
+    /// is better since the portrait is shorter"): its screen is 3:4, an iPhone's nearer 9:19.
+    static var uprightShape: Double { UIDevice.current.userInterfaceIdiom == .pad ? width / height : 4.0 / 3.0 }
 
     /// Whether the app's window is upright now. Main thread.
     static var upright: Bool {
@@ -196,7 +198,7 @@ enum SoloDesktop {
 
     static func viewport(_ v: Viewport) -> Viewport {
         var out = v
-        let width = upright ? uprightWidth : Self.width
+        let width = upright ? height * uprightShape : Self.width
         out.width = width
         out.height = height
         out.room = ViewportRoom(width: width, height: height)
