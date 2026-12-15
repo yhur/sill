@@ -177,11 +177,12 @@ private extension StreamClient {
 }
 
 /// An iPhone's desktop with no external display (Yoonseok, 2026-12-15: "let's use the same for the no monitor case"): the
-/// Mac's Virtual Desktop, as with a display, at one size whichever way the iPhone is held: a MacBook's own 1512 × 982
-/// points at 2×, which the picture shows whole and a pinch zooms. Not an iPhone's screen to the Mac (`phone` false), so it
+/// Mac's Virtual Desktop, as with a display, at one size whichever way the iPhone is held: 1600 × 900
+/// points at 2× (16:9; a MacBook's own 1512 × 982 until he asked for 16:9), which the picture shows whole and a pinch zooms. Not an iPhone's screen to the Mac (`phone` false), so it
 /// sizes the Virtual Desktop by these points.
 enum SoloDesktop {
-    static let width = 1512.0, height = 982.0, scale = 2.0
+    // 16:9 (Yoonseok, 2026-12-15: "on portrait no monitor mode, keep the 16:9 ratio"), as a monitor's picture is.
+    static let width = 1600.0, height = 900.0, scale = 2.0
 
     static func viewport(_ v: Viewport) -> Viewport {
         var out = v

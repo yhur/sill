@@ -238,3 +238,6 @@ not what he wants: a lock locks the one session, the device's too.
   go (`StreamServer.dropAll`, `Goodbye.takenBackAtMac`, no reconnect). A device's own unlock changes nothing.
 Compiled; nothing of it tried at the Mac. Another app's synthetic input (Mousesmith's included) is kept out too while a
 device is connected, as it is not Sill's.
+
+Later the same day: "on portrait no monitor mode, keep the 16:9 ratio". `SoloDesktop` is 1600 × 900 points at 2× now, both
+ways held (one size, so a turn still resizes nothing).
