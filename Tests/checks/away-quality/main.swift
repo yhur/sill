@@ -831,7 +831,10 @@ do {
     // Direct Wireless only from a paired session at home (2026-10-29, the security scan's finding 8):
     // its key on the Mac's trust list (`paired`), and never from away (`fromRemote`, the reason named
     // first). Refused on or off, named once, and the rest of the same change applied whoever sent it.
+    // This fork (docs/steps/2026-12-15-desktop-iphone.md, "Direct Wireless removed"): on is refused from every device,
+    // named first; off is still taken from a paired session at home.
     let fromAfar = "direct wireless (not from a remote connection)", unpaired = "direct wireless (only a paired device)"
+    let never = "direct wireless (not in this build)"
     for remote in [false, true] {
         for paired in [false, true] {
             for dw in [nil, true, false] as [Bool?] {
@@ -839,9 +842,9 @@ do {
                                                 virtualDisplay: false, directWireless: dw, sendAudio: true)
                 let (ok, refused) = DeviceSettings.accepted(change, virtualDisplayAvailable: true, virtualDesktopAvailable: true, fromRemote: remote, paired: paired)
                 let context = "\(remote ? "from afar" : "at home"), \(paired ? "paired" : "unpaired"), Direct Wireless \(dw.map { $0 ? "on" : "off" } ?? "absent")"
-                let takes = dw != nil && !remote && paired
+                let takes = dw == false && !remote && paired
                 eq(ok.directWireless, takes ? dw : nil, "accepted \(context): Direct Wireless \(takes ? "taken" : "not taken")")
-                eq(refused, dw == nil || takes ? [] : [remote ? fromAfar : unpaired], "accepted \(context): what is refused")
+                eq(refused, dw == nil || takes ? [] : [dw == true ? never : (remote ? fromAfar : unpaired)], "accepted \(context): what is refused")
                 check(ok.maxFPS == 60 && ok.bitrate == 25_000_000 && ok.captureScale == 1 && ok.prioritizeSpeed == true
                       && ok.virtualDisplay == false && ok.sendAudio == true && ok.token == nil,
                       "accepted \(context): the rest of the change, whoever sent it")

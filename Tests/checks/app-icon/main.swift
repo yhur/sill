@@ -211,7 +211,9 @@ func pngHeader(_ p: String) -> (width: Int, height: Int, depth: Int)? {
 }
 
 for choice in C.allCases {
-    let doc = "Packaging/\(choice.iconName).icon"
+    // This fork's iPhone branch (docs/steps/2026-12-15-desktop-iphone.md): the iOS app's primary icon is its own document,
+    // Packaging/iPhone/AppIcon.icon (an iPhone and a desktop); Sill for Mac keeps Packaging/AppIcon.icon.
+    let doc = choice == .original ? "Packaging/iPhone/AppIcon.icon" : "Packaging/\(choice.iconName).icon"
     let ref = pbx.split(separator: "\n").first { $0.contains("/* \(choice.iconName).icon */ = {isa = PBXFileReference;") }.map(String.init) ?? ""
     check("\(doc) is in the project as an Icon Composer document at ../\(doc)",
           ref.contains("lastKnownFileType = folder.iconcomposer.icon;") && ref.contains("path = ../\(doc);") && ref.contains("sourceTree = SOURCE_ROOT;"))

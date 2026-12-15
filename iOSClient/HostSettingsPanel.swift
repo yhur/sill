@@ -93,8 +93,6 @@ struct HostSettingsPanel: View {
     /// This iPhone's Arrow Keys (#287; PhoneKeyRow.arrowKeysKey): off unless turned on, read by the key row
     /// (the four arrows after shift, in a row that scrolls), never sent; offered on an iPhone alone.
     @AppStorage(PhoneKeyRow.arrowKeysKey) private var arrowKeys = PhoneKeyRow.arrowKeysDefault
-    /// This fork's thumb keyboard (ThumbKeyboard.key): the Keyboard button shows Sill's own keys over the picture.
-    @AppStorage(ThumbKeyboard.key) private var thumbKeyboard = true
     /// Shake to Show Controls (full screen, docs/full-screen-plan.md): on unless turned off, never sent.
     @AppStorage(FullScreenPolicy.shakeKey) private var shakeShowsControls = true
     /// This device's switch for Hold, Then Drag (issue #178, PR #292; TouchHold): on unless turned off
@@ -564,22 +562,7 @@ struct HostSettingsPanel: View {
                     .rowFrame()
                 }
                 Footnote(text: "Lower latency when \(mac) is busy, at a softer picture.")
-                Rows {
-                    let unavailable = !state.virtualDisplayAvailable && !shown.virtualDisplay
-                    Toggle(isOn: binding(shown.virtualDisplay) { HostSettingsChange(virtualDisplay: $0) }) {
-                        RowTitle(title: "Virtual Display", since: client.settings.pendingSince(.virtualDisplay))
-                    }
-                    // Off and impossible on this host: disabled, the reason under it. On, it can
-                    // always be turned off, as from the Mac's own menu.
-                    .disabled(unavailable)
-                    .accessibilityHint(state.virtualDisplayNote ?? "")
-                    .rowFrame()
-                }
-                if let note = state.virtualDisplayNote {
-                    Footnote(text: note, warning: true)
-                } else {
-                    Footnote(text: "The window you pick moves onto an invisible display on \(mac) while it streams, so it keeps updating when covered.")
-                }
+                // No Virtual Display row (this fork's trimmed Settings, docs/steps/2026-12-15-desktop-iphone.md, "Settings trimmed"): it staged a picked window, and this fork streams the Desktop alone.
                 // The Virtual Desktop (phase 2b of docs/virtual-desktop-plan.md): a desktop of the Mac's own after its screens, the
                 // Desktop button's last stop, for every device. Set from a paired device alone, home or away (the ledger's rule
                 // 11), off and disabled while the Mac says it cannot make it (its note under it); turning it on shows it to this
@@ -671,29 +654,7 @@ struct HostSettingsPanel: View {
                     Footnote(text: note, warning: true)
                 }
                 Footnote(text: Self.sendAudioFooter(send, muted: client.soundMuted, mac: mac, device: device))
-                // Direct Wireless Connection: how devices reach the Mac, not how it streams; after the
-                // closing footer, whose "the stream restarts" is not true of it, and last, the least
-                // changed row with the longest footer (the compact halves' 259 pt shows the rest
-                // first). Disabled away from home (the Mac refuses it from a remote connection) and on
-                // a session the Mac says is not paired (it takes it only from a paired device:
-                // `takesDirectWireless`, 2026-10-29): off from a directly connected device is
-                // allowed, as on the Mac, and its consequence is written beside it. No row for a host
-                // without it.
-                if let direct = shown.directWireless {
-                    let locked = Self.directWirelessLock(remote: remoteRoute != nil, takes: state.takesDirectWireless, mac: mac)
-                    Rows {
-                        Toggle(isOn: binding(direct) { HostSettingsChange(directWireless: $0) }) {
-                            RowTitle(title: "Direct Wireless Connection", since: client.settings.pendingSince(.directWireless))
-                        }
-                        // A warning about turning it off, so only while the switch shows on and works.
-                        .accessibilityHint(locked == nil && client.connectedDirectly && direct ? "Turning this off disconnects this \(device)." : "")
-                        // From afar, or unpaired, the Mac refuses it anyway: how devices near the Mac
-                        // reach it is the Mac's and its paired devices' to change.
-                        .disabled(locked != nil)
-                        .rowFrame()
-                    }
-                    Footnote(text: locked ?? directFooter(on: direct))
-                }
+                // No Direct Wireless Connection row (this fork, docs/steps/2026-12-15-desktop-iphone.md, "Direct Wireless removed").
                 if !state.persistent {
                     Footnote(text: "SillHost keeps these until it quits.")
                 }
@@ -728,7 +689,7 @@ struct HostSettingsPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             // This device's own: its gestures and its keys.
             thisDevice
-            appIcon
+            // No App Icon group (this fork's trimmed Settings, docs/steps/2026-12-15-desktop-iphone.md, "Settings trimmed"): the icon is this fork's own.
             versionLine
         }
     }
@@ -1012,22 +973,7 @@ struct HostSettingsPanel: View {
         // touch screen: TouchMode.offered). The control shows what the stream screens do with what is stored
         // (TouchMode.stored: anything but "trackpad" is Direct Touch), so a stray value never leaves it with no
         // segment chosen.
-        if TouchMode.offered(isiOSAppOnMac: Self.onAMac) {
-            Rows {
-                AdaptiveRow(title: "Touch Mode", since: nil) {
-                    Picker("Touch Mode", selection: Binding(get: { TouchMode.stored(touchModeRaw) },
-                                                            set: { touchModeRaw = $0.rawValue })) {
-                        ForEach(TouchMode.allCases, id: \.self) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                }
-            }
-            .id(Self.touchModeRowID)
-            Footnote(text: TouchMode.footnote(mac: mac, device: device))
-        }
+        // No Touch Mode row (this fork's trimmed Settings, docs/steps/2026-12-15-desktop-iphone.md, "Settings trimmed"): the bar's button changes it.
         // Hold, Then Drag (issue #178, PR #292; TouchHold): on unless turned off (Noah, 2026-11-20), this device's
         // own, never sent: Direct Touch's, under Touch Mode, and dimmed in Trackpad mode, its footnote saying why
         // (the pad over the picture takes the fingers, with its own touch and hold, then drag:
@@ -1133,15 +1079,6 @@ struct HostSettingsPanel: View {
                 .rowFrame()
             }
             Footnote(text: PhoneKeyRow.Copy.footnote)
-        }
-        if ThumbKeyboard.offered {
-            Rows {
-                Toggle(isOn: $thumbKeyboard) {
-                    Text("Thumb Keyboard").foregroundStyle(Palette.text)
-                }
-                .rowFrame()
-            }
-            Footnote(text: "The Keyboard button shows see-through keys in the two bottom corners, over the picture. They type as a Mac keyboard does, without autocorrection.")
         }
         Rows {
             Toggle(isOn: $holdToLock) {

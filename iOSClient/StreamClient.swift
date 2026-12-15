@@ -1537,20 +1537,22 @@ final class StreamClient: ObservableObject {
             now: now, connected: connected, onNetwork: Set(networkResults.map { Self.serviceName(of: $0.result) }),
             remembered: Set(directWirelessMacs), searchingSince: searchingSince, askedNearby: askedNearby,
             nearbyRunning: nearbyBrowser != nil, listed: macs.count, localNetworkDenied: localNetworkDenied))
-        if out.browseNearby, nearbyBrowser == nil {
+        // Never the nearby search (this fork, docs/steps/2026-12-15-desktop-iphone.md, "Direct Wireless removed"): peer-to-peer Wi-Fi is not used.
+        let browseNearby = false
+        if browseNearby, nearbyBrowser == nil {
             nearbyLife = BrowserLife()
             makeBrowser(.nearby)
             #if DEBUG
             print("discovery: nearby search on")
             #endif
-        } else if !out.browseNearby, nearbyBrowser != nil {
+        } else if !browseNearby, nearbyBrowser != nil {
             stopNearbyBrowser()
             recomputeMacs()
             #if DEBUG
             print("discovery: nearby search off")
             #endif
         }
-        if searchingNearby != out.browseNearby { searchingNearby = out.browseNearby }
+        if searchingNearby != browseNearby { searchingNearby = browseNearby }
         if showsNearbyHint != out.showHint { showsNearbyHint = out.showHint }
         // "…and nearby" while the nearby search runs, but not under the hint: the line in Search
         // Nearby's place says it there (ConnectScreen), and the status would only repeat it.
@@ -3536,7 +3538,6 @@ final class StreamClient: ObservableObject {
         hostPinch = nil
         hostButtons = nil
         RawMouse.shared.update(client: self)
-        ThumbKeyboard.shared.update(client: self)   // the thumb keyboard goes with the session
         hostKeyRepeat = nil
         remoteRoute = nil
         macInfo = nil
@@ -4171,7 +4172,6 @@ final class StreamClient: ObservableObject {
                 if self.hostPinch != list.pinch { self.hostPinch = list.pinch }
                 self.hostButtons = list.buttons
                 RawMouse.shared.update(client: self)   // the mouse as it is, when this Mac takes it
-                ThumbKeyboard.shared.update(client: self)
                 self.hostKeyRepeat = list.keyRepeat
                 // A locked Mac's list has no windows: the drawer and the panel say why, the cover over the
                 // stream too (LockedMac).

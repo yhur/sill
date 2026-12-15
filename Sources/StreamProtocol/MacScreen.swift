@@ -9,6 +9,12 @@ import Foundation
 /// (`Viewport.macScreen`), so a turn or an external display coming or going carries it. The Mac's side is MacScreenChoice
 /// (Sources/SillHost).
 ///
+/// Since 2026-12-15 (docs/steps/2026-12-15-desktop-iphone.md, "Upright: the Mac's own screen too"; Yoonseok: "you're kina
+/// maximizing the one app on it. don't do it, since I have the zoom in/out feature now") an iPhone upright asks for the
+/// Mac's own screen as well: the small Virtual Desktop made for its pane (866 × 540 points) held one app's window and
+/// little else, and the picture zooms now. So: an iPhone with no external display showing its picture, whichever way it
+/// is held, once its picture's space is measured. The lines below still say "held sideways".
+///
 /// Pure (Foundation); checked by Tests/checks/mac-screen.
 public enum MacScreen {
     /// Whether a device asks for the Mac's own screen: an iPhone (`phone`), no external display showing its picture
@@ -16,7 +22,7 @@ public enum MacScreen {
     /// with its controls hidden, else its panel, in the window's current orientation). A square or unmeasured space is
     /// not landscape.
     public static func asks(phone: Bool, onExternalDisplay: Bool, width: Double, height: Double) -> Bool {
-        phone && !onExternalDisplay && width > height
+        phone && !onExternalDisplay && width > 0 && height > 0
     }
 
     /// The device's console line (DEBUG builds): "mac screen: asking for the Mac's own screen (an iPhone held sideways,

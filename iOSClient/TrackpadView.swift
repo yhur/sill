@@ -948,8 +948,6 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     /// Whether `touch` is a mouse's press: iPadOS's pointer's (`.indirectPointer`), or a finger's landing within 2 pt of
     /// the mouse's pointer (AssistiveTouch's). Decided as it lands, and remembered to its end.
     private func isMouse(_ touch: UITouch) -> Bool {
-        // The mouse as it is (RawMouse): GameController sends it on; a pointer's touch is left alone, a finger is a finger.
-        if RawMouse.shared.active, !RawMouse.shared.movesOnly { return touch.type == .indirectPointer }
         let id = ObjectIdentifier(touch)
         // A landing is decided afresh: an id left by a press whose end never came may be a new touch's address now.
         guard touch.phase == .began else { return mouseTouchIDs.contains(id) }
@@ -1037,8 +1035,6 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     /// On the on-screen trackpad, the mouse's presses are the Mac's (`mousePress`); the rest are returned, for the
     /// recognizers and the thumb drag. Over the picture every touch is returned: `WindowMouseClicks` took the mouse's.
     private func takeMouse(_ phase: UITouch.Phase, _ touches: Set<UITouch>, _ event: UIEvent?) -> Set<UITouch> {
-        // The mouse as it is (RawMouse): its touches are dropped here, acted on by nothing.
-        if RawMouse.shared.active, !RawMouse.shared.movesOnly { return touches.filter { $0.type != .indirectPointer } }
         guard !overPicture else { return touches }
         let mice = touches.filter { isMouse($0) }
         guard !mice.isEmpty else { return touches }
@@ -1051,8 +1047,6 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
     /// For `WindowMouseClicks`: whether a touch landing in the window is a mouse's press it takes, and its phases.
     fileprivate func windowTouchIsMouse(_ touch: UITouch) -> Bool { mouseOwnsWindow && isMouse(touch) }
     fileprivate func windowMouse(_ phase: UITouch.Phase, _ touch: UITouch, _ event: UIEvent) {
-        // Taken and left alone: the mouse goes to the Mac as it is. An iPhone's buttons are these taps (`movesOnly`).
-        guard !RawMouse.shared.active || RawMouse.shared.movesOnly else { return }
         guard !otherPress(phase, touch, event.buttonMask) else { return }
         mousePress(phase, touch, secondary: event.buttonMask.contains(.secondary))
     }

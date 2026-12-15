@@ -408,10 +408,7 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `RawMouse` (this fork, docs/steps/2026-12-13-desktop-only.md, "The mouse as it is": a device's mouse as GameController
   reports it, `InputEvent.mouseMove`, `.mouseButton`, `.mouseWheel`, turned into the Mac's pointer's travel and its
   wheel's lines, `travel`, `held`, `lines`; pure; InputInjector's `rawMove`, `rawButton`, `rawWheel` post it; on the
-  device iOSClient/RawMouse.swift, GCMouse sent on untouched, an iPhone's buttons and wheel AssistiveTouch's, `movesOnly`),
-  `ThumbKeyboard` (this fork, docs/steps/2026-12-13-desktop-only.md, "Thumb keyboard": iOSClient/ThumbKeyboard.swift,
-  Sill's own see-through keys in a quarter circle at each bottom corner, over the picture, in place of iOS's keyboard
-  while `Sill.thumbKeyboard` is on; InputOverlayProxy's `toggleKeyboard` shows it),
+  device iOSClient/RawMouse.swift, an iPhone's GCMouse travel alone, its buttons and wheel AssistiveTouch's, `movesOnly`; an iPad's mouse is iPadOS's pointer, branch `desktop-ipad` has the iPad's raw mouse),
   `MacScreenChoice` (this fork, docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in landscape": while
   Blank Mac screen is on and every device asks for the Mac's own screen, the Desktop on the main display as it is,
   no Virtual Desktop, no darkening: the device's word, `asks`; whether the Virtual Desktop is wanted,
@@ -714,7 +711,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   git-ignored; docs/keychain-plan.md), and `ExportOptions-appstore.plist`, how
   the iOS app's archive is exported for App Store Connect. `AppIcon.icon`, the
   original icon as an Icon Composer document (Liquid Glass; both apps' primary
-  icon, make-app.sh's and the iOS project's, A1C0/F1C0), and the iOS app's ten
+  icon, make-app.sh's; the iOS project's primary, A1C0/F1C0, is `iPhone/AppIcon.icon` on this fork's iPhone
+  branch, an iPhone before a desktop monitor, docs/steps/2026-12-15-desktop-iphone.md), and the iOS app's ten
   alternates, each `AppIcon<Name>.icon`: the community's, `AppIconCommunity.icon` and
   `AppIconCommunity2.icon` (grub-basket's two from #386, A1C1/F1C1 and A1C5/F1C5) and
   `AppIconWindowsill.icon` (joannou's, #430, A1C4/F1C4); Sill's own, `AppIconIPadDesktop`,

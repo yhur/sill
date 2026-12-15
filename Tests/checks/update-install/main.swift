@@ -1362,7 +1362,8 @@ check(store.contains("kSecUseDataProtectionKeychain as String: true") && store.c
       "the switch's item: Sill's group, the data-protection keychain, this device only, never synced")
 check(!store.contains("kSecAttrSynchronizable as String] = true") && !store.contains("kSecAttrAccessibleAlways"), "never synced, never readable while locked before the first unlock")
 let setters = files.filter { $0 != "AppUpdater.swift" && text($0).contains(".setAutomaticUpdate(") }
-check(setters == ["SettingsPanes.swift"], "only Settings › General turns the switch on: \(setters)")
+// This fork has no Updates section (docs/steps/2026-12-15-desktop-iphone.md, "Settings trimmed"): nothing turns it on.
+check(setters.isEmpty, "nothing turns the switch on in this fork: \(setters)")
 // A2 (the second security pass): the floor rises only once the app passed both checks, never on a manifest alone.
 func after(_ a: String, _ b: String, in s: String) -> Bool {
     guard let ra = s.range(of: a), let rb = s.range(of: b) else { return false }
@@ -1435,7 +1436,7 @@ check(after("Self.noteLeftover(staged.deletingLastPathComponent(), in: leftoverN
 // Use nightly builds (plan §16): only Settings turns it on, the nightly key is never an update key, and the
 // nightly's offer comes from its verified manifest, never GitHub's title.
 let nightlySetters = files.filter { $0 != "AppUpdater.swift" && text($0).contains(".setNightly(") }
-check(nightlySetters == ["SettingsPanes.swift"], "only Settings › General turns nightly builds on: \(nightlySetters)")
+check(nightlySetters.isEmpty, "nothing turns nightly builds on in this fork: \(nightlySetters)")
 check(text("UpdateManifest.swift").contains("static let nightlyKeys: [String] = ["), "the nightly key list is one literal")
 check(text("UpdateInstallPolicy.swift").contains("nightlyKeys: UpdateManifest.nightlyKeys.filter { !UpdateManifest.releaseKeys.contains($0) && $0 != UpdateManifest.testPublicKey })"),
       "T36: a key in both lists is trusted for neither nightly")

@@ -96,7 +96,10 @@ enum DeviceSettings {
         var ok = HostSettingsChange(prioritizeSpeed: c.prioritizeSpeed, sendAudio: c.sendAudio)
         var refused: [String] = []
         if let v = c.directWireless {
-            if fromRemote {
+            // This fork takes it from no device (this fork, docs/steps/2026-12-15-desktop-iphone.md, "Direct Wireless removed"): Sill.app never turns it on.
+            if v {
+                refused.append("direct wireless (not in this build)")
+            } else if fromRemote {
                 refused.append("direct wireless (not from a remote connection)")
             } else if !paired {
                 refused.append("direct wireless (only a paired device)")

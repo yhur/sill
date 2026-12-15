@@ -279,7 +279,8 @@ final class HostSettings {
                             awayCaptureScale: CGFloat(defaults.double(forKey: Key.awayCaptureScale)),
                             prioritizeSpeed: defaults.bool(forKey: Key.prioritizeSpeed),
                             virtualDisplay: defaults.bool(forKey: Key.virtualDisplay),
-                            directWireless: defaults.bool(forKey: Key.directWireless),
+                            // Never on (this fork, docs/steps/2026-12-15-desktop-iphone.md, "Direct Wireless removed"): a saved "on" is not read.
+                            directWireless: false,
                             remoteAccess: defaults.bool(forKey: Key.remoteAccess),
                             remotePort: defaults.integer(forKey: Key.remotePort),
                             internetAccess: defaults.bool(forKey: Key.internetAccess),
@@ -316,7 +317,8 @@ final class HostSettings {
                             soundOnlyOnDevice: defaults.bool(forKey: Key.soundOnlyOnDevice)).validated()
         darkenOnlyAway = defaults.bool(forKey: Key.darkenOnlyAway)
         remoteAddressName = defaults.string(forKey: Key.remoteAddressName) ?? ""
-        updateCheck = defaults.bool(forKey: Key.updateCheck)
+        // Never checks (this fork's trimmed Settings, docs/steps/2026-12-15-desktop-iphone.md, "Settings trimmed"): the releases it would find are upstream Sill's. A saved "on" is not read.
+        updateCheck = false
         showPairingWindowToScreenSharing = defaults.bool(forKey: Key.showPairingWindowToScreenSharing)
         settingsTab = defaults.string(forKey: Key.settingsTab).flatMap(SettingsTab.init(rawValue:)) ?? .general
         permissionsOnboardingDismissed = defaults.bool(forKey: Key.permissionsOnboardingDismissed)

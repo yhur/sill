@@ -736,36 +736,12 @@ struct ConnectScreen: View {
         }
 
         if client.showsNearbyHint {
-            Text("Your Mac has to be on the same Wi\u{2011}Fi network as this \(device), or have Direct Wireless Connection turned on in Sill. Away from home, add it once with a code from your Mac.")
+            Text("Your Mac has to be on the same Wi\u{2011}Fi network as this \(device). Away from home, add it once with a code from your Mac.")
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10)
-            // Once the nearby search runs, a line in the button's place says so, whatever the
-            // status line says (a disconnect's message stays there), at the button's height so
-            // nothing moves.
-            if client.searchingNearby {
-                Text("Also looking nearby")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Palette.muted)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .padding(.horizontal, 10)
-            } else {
-                Button(action: {
-                    client.searchNearby()
-                    // The button leaves from under VoiceOver's cursor: say what it started.
-                    AccessibilityNotification.Announcement("Also looking nearby").post()
-                }) {
-                    Text("Search Nearby")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Also looks for a Mac with Direct Wireless Connection turned on, without a Wi\u{2011}Fi network.")
-            }
+            // No Search Nearby (this fork, docs/steps/2026-12-15-desktop-iphone.md, "Direct Wireless removed").
         }
 
         // Always the last line, from the first frame, so nothing moves when it is needed.

@@ -117,6 +117,19 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     private let strokes = StrokeObserver()
     /// The finger pan, for where a scroll that a stroke's silence closes ends.
     private weak var scrollPan: UIPanGestureRecognizer?
+    private weak var tapRecognizer: UITapGestureRecognizer?
+    private weak var holdRecognizer: UILongPressGestureRecognizer?
+    /// The picture is for looking only (an iPhone upright; docs/steps/2026-12-15-desktop-iphone.md, "Upright: the picture is for looking"): a finger on it
+    /// clicks, holds and scrolls nothing on the Mac and makes none of its gestures; two fingers pinch the picture and
+    /// move it, whatever Pinch says. A mouse, a connected trackpad and the Pencil are the pointer's as before.
+    var viewOnly = false {
+        didSet {
+            guard viewOnly != oldValue else { return }
+            for r in [tapRecognizer, holdRecognizer] as [UIGestureRecognizer?] { r?.isEnabled = !viewOnly }
+            // The pan stays, for one finger alone: it moves the zoomed picture (`viewPan`); two are the stroke's.
+            scrollPan?.maximumNumberOfTouches = viewOnly ? 1 : 2
+        }
+    }
     /// Whether this session's Mac takes a two-finger pinch and turn (`StreamClient.hostPinch`, the window
     /// list's `pinch`): Pinch's Zoom on ‹Mac› sends them only to a Mac that does (PinchRouting); on any other
     /// the picture zooms as before. Asked as each stroke begins and as a trackpad's pinch begins.
@@ -182,11 +195,13 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         tap.numberOfTapsRequired = 1
         tap.allowedTouchTypes = directOnly
         addGestureRecognizer(tap)
+        tapRecognizer = tap
 
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress))
         longPress.minimumPressDuration = TouchHold.press
         longPress.allowedTouchTypes = directOnly
         addGestureRecognizer(longPress)
+        holdRecognizer = longPress
 
         // One or two fingers scroll; the Mac gets the content delta, not a drag.
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan))
@@ -246,7 +261,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         scrollPan = pan
         strokes.onSilenced = { [weak self] in self?.strokeSilenced() }
         strokes.onGesture = { [weak self] gesture, fingers in
-            guard let self else { return }
+            guard let self, !self.viewOnly else { return }
             _ = self.sendGesture(gesture, fingers)
         }
         strokes.onTouch = { [weak self] touch in self?.zoomTouch(touch) }
@@ -379,6 +394,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     /// two on a zoomed picture, are the picture's (StreamZoom.Stroke), and their pan sends nothing,
     /// to its end, even after one of them lifts.
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        if viewOnly { viewPan(gesture); return }
         guard !strokes.silent else { return }
         if gesture.state == .began {
             zoomStroke.panBegan()
@@ -447,9 +463,27 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         sendMacSteps()
     }
 
+    /// One finger on the picture while it is for looking (`viewOnly`): it moves the zoomed picture, and nothing goes
+    /// to the Mac (Yoonseok, 2026-12-15: "for the portrait upper part, enable on finger moving as well").
+    private var viewPanLast: CGPoint?
+    private func viewPan(_ gesture: UIPanGestureRecognizer) {
+        let at = gesture.location(in: self)
+        switch gesture.state {
+        case .began: viewPanLast = at
+        case .changed:
+            guard let last = viewPanLast, zoom.isZoomed, !videoRect.isEmpty else { viewPanLast = at; return }
+            var z = zoom
+            z.pinch(factor: 1, from: last, to: at, in: bounds.size)
+            zoom = z
+            viewPanLast = at
+        default: viewPanLast = nil
+        }
+    }
+
     /// What a stroke's pinch is for, as its first finger lands: the picture's zoom, or under Zoom on ‹Mac› for a
     /// Mac that takes it, the Mac's own pinch, and its turn with Rotate on ‹Mac› (PinchRouting).
     private func fingerTarget() -> StreamZoom.Stroke.Target {
+        if viewOnly { return .picture }
         let zoomOnMac = PinchRouting.zoomOnMacStored, takes = macTakesPinch()
         guard PinchRouting.owner(.fingers, zoomOnMac: zoomOnMac, macTakesPinch: takes) == .mac else { return .picture }
         return .mac(turns: PinchRouting.turns(.fingers, zoomOnMac: zoomOnMac, rotate: PinchRouting.rotateStored, macTakesPinch: takes))
@@ -493,8 +527,6 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     /// A mouse's wheel over the picture: plain deltas at the pointer, no gesture around them and no
     /// coast, which the Mac posts as a wheel's.
     @objc private func handleWheel(_ gesture: UIPanGestureRecognizer) {
-        // The wheel goes to the Mac as it is (RawMouse); an iPhone's is still this one (`movesOnly`).
-        guard !RawMouse.shared.active || RawMouse.shared.movesOnly else { return }
         scroll(gesture, .wheel)
     }
 
@@ -1382,6 +1414,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     /// the line says (who types, the keys a switch let go), is made only in a Debug build.
     static func hwkey(_ usage: UInt16, down: Bool, via channel: String, modifiers: UInt64? = nil, to outcome: String? = nil,
                       note: @autoclosure () -> String? = nil) {
+        if down, channel != "GameController" { HardwareKeyboardMonitor.shared.typed() }   // a keyboard that types
         #if DEBUG
         var line = "hwkey: usage \(usage) \(down ? "down" : "up") via \(channel)"
         if let modifiers { line += " (" + InputOverlayView.modifierNames(modifiers) + ")" }
@@ -1796,8 +1829,7 @@ final class InputOverlayProxy {
 
     /// The Keyboard button (and the portrait key row's keyboard cap).
     func toggleKeyboard() {
-        // This fork's thumb keyboard, while its switch is on: Sill's own keys over the picture, iOS's keyboard left down.
-        if ThumbKeyboard.on || ThumbKeyboard.shared.shown { ThumbKeyboard.shared.toggle(); return }
+        guard !HardwareKeyboardMonitor.shared.inUse else { return }   // disabled while a hardware keyboard types
         change("the Keyboard button") { $0.toggled() }
     }
     /// Takes the keyboard down or puts the person's back, and with it hardware-key forwarding to the
@@ -1886,6 +1918,14 @@ final class InputOverlayProxy {
 final class HardwareKeyboardMonitor: ObservableObject {
     static let shared = HardwareKeyboardMonitor()
     @Published private(set) var attached: Bool
+    /// A hardware keyboard that types (this fork, docs/steps/2026-12-15-desktop-iphone.md, "The Keyboard button with a
+    /// keyboard attached"): true from its first key to the Mac until a keyboard or a mouse goes. `attached` alone is no
+    /// sign of one: a mouse or its receiver reports itself as a keyboard too (yPhone, 2026-12-15: an MX Anywhere 2S
+    /// alone kept `attached` true). The Keyboard button is disabled while this is true (`KeyboardButtonGate`).
+    @Published private(set) var inUse = false
+
+    /// A hardware key went to the Mac (`InputOverlayView.hwkey`).
+    func typed() { if !inUse { inUse = true } }
 
     private init() {
         attached = HardwareKeyboardPolicy.isAttached(coalesced: GCKeyboard.coalesced != nil,
@@ -1894,6 +1934,8 @@ final class HardwareKeyboardMonitor: ObservableObject {
         let center = NotificationCenter.default
         center.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in self?.connected(true) }
         center.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.connected(false) }
+        // A mouse going may be the hub the keyboard was on: the next key says so again.
+        center.addObserver(forName: .GCMouseDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.inUse = false }
         #if DEBUG
         installProbe()
         #endif
@@ -1908,6 +1950,7 @@ final class HardwareKeyboardMonitor: ObservableObject {
         let effective = HardwareKeyboardPolicy.isAttached(coalesced: now,
                                                           isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
                                                           override: Self.override)
+        if !now { inUse = false }
         guard effective != attached else { return }
         attached = effective
     }
@@ -2411,6 +2454,8 @@ struct InputOverlay: UIViewRepresentable {
     /// view.
     var readZoom: (() -> StreamZoom)? = nil
     var writeZoom: ((StreamZoom) -> Void)? = nil
+    /// `InputOverlayView.viewOnly`.
+    var viewOnly = false
 
     func makeUIView(context: Context) -> InputOverlayView {
         let view = InputOverlayView(frame: .zero)
@@ -2431,6 +2476,7 @@ struct InputOverlay: UIViewRepresentable {
         uiView.readZoom = readZoom
         uiView.writeZoom = writeZoom
         uiView.macTakesPinch = macTakesPinch
+        uiView.viewOnly = viewOnly
         // Called straight from a UIKit text-input callback, never from inside a SwiftUI update,
         // so writing the binding here needs no hop.
         uiView.onModifiersConsumed = onModifiersConsumed
@@ -2684,5 +2730,16 @@ final class ScrollMomentum: NSObject {
             return
         }
         onStep?(CGPoint(x: velocity.x * dt, y: velocity.y * dt))
+    }
+}
+
+/// The Keyboard button while a hardware keyboard types (`inUse`): dimmed and disabled (Yoonseok, 2026-12-15: "we can
+/// disable the Keyboard icon when the external keyboard is detected"). Not by `attached`: a mouse reports itself as a
+/// keyboard, and that disabled the button with no keyboard connected ("the control is disabled even when the external
+/// keyboard is not connected").
+struct KeyboardButtonGate: ViewModifier {
+    @ObservedObject private var keyboard = HardwareKeyboardMonitor.shared
+    func body(content: Content) -> some View {
+        content.opacity(keyboard.inUse ? 0.35 : 1).disabled(keyboard.inUse)
     }
 }

@@ -1,0 +1,146 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.27451,0.77647,1.00000,1.00000",
+      "srgb:0.13725,0.31373,0.87843,1.00000"
+    ]
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.27451,0.77647,1.00000,1.00000",
+          "srgb:0.13725,0.31373,0.87843,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.10980,0.10980,0.11765,1.00000",
+          "srgb:0.00000,0.00000,0.00000,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "iPhone screen",
+      "layers": [
+        {
+          "name": "phone-island",
+          "image-name": "phone-island.svg",
+          "glass": false
+        },
+        {
+          "name": "phone-tiles",
+          "image-name": "phone-tiles.svg",
+          "glass": false
+        },
+        {
+          "name": "phone-dock",
+          "image-name": "phone-dock.svg",
+          "glass": true,
+          "opacity": 0.85
+        },
+        {
+          "name": "phone-wallpaper",
+          "image-name": "phone-wallpaper.svg",
+          "glass": false
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "iPhone",
+      "layers": [
+        {
+          "name": "phone-body",
+          "image-name": "phone-body.svg",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.6
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "Desktop screen",
+      "layers": [
+        {
+          "name": "monitor-tiles",
+          "image-name": "monitor-tiles.svg",
+          "glass": false
+        },
+        {
+          "name": "monitor-dock",
+          "image-name": "monitor-dock.svg",
+          "glass": true,
+          "opacity": 0.85
+        },
+        {
+          "name": "monitor-menubar",
+          "image-name": "monitor-menubar.svg",
+          "glass": true,
+          "opacity": 0.85
+        },
+        {
+          "name": "monitor-wallpaper",
+          "image-name": "monitor-wallpaper.svg",
+          "glass": false
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "Desktop",
+      "layers": [
+        {
+          "name": "monitor-body",
+          "image-name": "monitor-body.svg",
+          "glass": true
+        },
+        {
+          "name": "monitor-stand",
+          "image-name": "monitor-stand.svg",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.45
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

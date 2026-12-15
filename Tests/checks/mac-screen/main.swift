@@ -31,12 +31,13 @@ let vdChoice = DesktopDisplays.virtualDesktopChoice
 // MARK: The device's rule
 
 check(MacScreen.asks(phone: true, onExternalDisplay: false, width: 852, height: 393), "an iPhone held sideways, no external display: asks")
-check(!MacScreen.asks(phone: true, onExternalDisplay: false, width: 393, height: 852), "an iPhone upright: the Virtual Desktop")
+check(MacScreen.asks(phone: true, onExternalDisplay: false, width: 393, height: 852), "an iPhone upright, no external display: asks too (2026-12-15)")
 check(!MacScreen.asks(phone: true, onExternalDisplay: true, width: 852, height: 393), "sideways with an external display: the Virtual Desktop")
 check(!MacScreen.asks(phone: true, onExternalDisplay: true, width: 393, height: 852), "upright with an external display: the Virtual Desktop")
 check(!MacScreen.asks(phone: false, onExternalDisplay: false, width: 1376, height: 1032), "an iPad held sideways: the Virtual Desktop, as before")
-check(!MacScreen.asks(phone: true, onExternalDisplay: false, width: 500, height: 500), "a square space is not landscape")
-check(!MacScreen.asks(phone: true, onExternalDisplay: false, width: 0, height: 0), "an unmeasured space is not landscape")
+check(MacScreen.asks(phone: true, onExternalDisplay: false, width: 500, height: 500), "a square space asks as any measured one")
+check(!MacScreen.asks(phone: true, onExternalDisplay: false, width: 0, height: 0), "an unmeasured space does not ask")
+check(!MacScreen.asks(phone: true, onExternalDisplay: false, width: 393, height: 0) && !MacScreen.asks(phone: true, onExternalDisplay: false, width: 0, height: 852), "nor one with a side unmeasured")
 eq(MacScreen.line(asks: true, onExternalDisplay: false), "mac screen: asking for the Mac's own screen (an iPhone held sideways, no external display).", "the device's line, asking")
 eq(MacScreen.line(asks: false, onExternalDisplay: true), "mac screen: asking for the Virtual Desktop (an external display shows the picture).", "the device's line, a display")
 eq(MacScreen.line(asks: false, onExternalDisplay: false), "mac screen: asking for the Virtual Desktop (upright, or not an iPhone).", "the device's line, upright")

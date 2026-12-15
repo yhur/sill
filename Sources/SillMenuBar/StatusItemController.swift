@@ -142,11 +142,7 @@ enum MenuBuilder {
                               checked: config.sendAudio, action: .setSendAudio(!config.sendAudio)))
         menu.append(.separator)
 
-        // How Sill runs on this Mac, not the picture: devices reach it over peer-to-peer Wi-Fi too.
-        // Here as well as in Settings because it is situational (on in a café, off at home).
-        menu.append(MenuEntry(kind: .item, title: "Direct Wireless Connection",
-                              subtitle: "No shared network needed; Wi\u{2011}Fi streams can stutter",
-                              checked: config.directWireless, action: .setDirectWireless(!config.directWireless)))
+        // No Direct Wireless Connection item (this fork, docs/steps/2026-12-15-desktop-iphone.md, "Direct Wireless removed").
         // Opens the pane rather than toggling: turning it on is worth reading what it does, and the
         // internet switch stays one deliberate step deeper, never in the menu.
         if let note = p.remoteAccessNote {

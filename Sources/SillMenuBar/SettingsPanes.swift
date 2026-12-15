@@ -150,14 +150,6 @@ private struct GeneralPane: View {
             if let firewall = previewFirewall ?? model.coordinator?.status.snapshot.firewall, firewall.blocksDevices {
                 FirewallSection(verdict: firewall)
             }
-            // How devices reach this Mac, so beside its name on the network. Applies at once without
-            // restarting the stream (the listener is replaced); enabled in test pattern mode too,
-            // where it is saved and changes only the listener.
-            Section {
-                Toggle("Direct wireless connection", isOn: $settings.config.directWireless)
-            } footer: {
-                Footnote("Lets your iPhone and iPad connect when they’re near this Mac, even without a shared Wi\u{2011}Fi network, the way AirDrop does. While it’s on, this Mac’s Wi\u{2011}Fi keeps stepping away from your network, so streaming over Wi\u{2011}Fi can stutter. Anyone nearby with Sill can find this Mac; only devices you paired can connect, unless Require pairing is off.")
-            }
             // The clipboard both ways (HostClipboard): at once, no restart. Each device has its own
             // switch too. macOS's answer is read with the permissions (once a second while this pane
             // shows, and when Sill becomes active), never in a preview.
@@ -165,20 +157,7 @@ private struct GeneralPane: View {
                              images: $settings.config.shareClipboardImages,
                              access: previewClipboardAccess ?? model.permissions.clipboardAccess,
                              allow: { model.permissions.allowClipboard() })
-            if let preview = previewUpdates {
-                UpdatesSection(pane: preview, automatic: .constant(true))
-            } else {
-                UpdatesSection(pane: model.updates.pane, install: model.updater.pane, installAvailable: model.updater.available,
-                               automatic: $settings.updateCheck, autoSwitch: model.updater.automaticSwitch,
-                               autoUpdate: Binding(get: { model.updater.memory.on }, set: { model.updater.setAutomaticUpdate($0) }),
-                               nightlySwitch: model.updater.nightlySwitch,
-                               nightly: Binding(get: { model.updater.memory.nightly }, set: { model.updater.setNightly($0) }),
-                               actions: UpdatesSection.Actions(checkNow: { model.updates.checkNow() },
-                                                               openRelease: { NSWorkspace.shared.open($0) },
-                                                               updateNow: { model.updater.updateNow() },
-                                                               confirm: { model.updater.confirm() },
-                                                               cancel: { model.updater.cancelUpdate() }))
-            }
+            // No Updates section (this fork's trimmed Settings, docs/steps/2026-12-15-desktop-iphone.md, "Settings trimmed"): a release there is upstream Sill's, not this fork's.
             Section {
                 HStack {
                     Button("Show Log…") { model.showLog?() }

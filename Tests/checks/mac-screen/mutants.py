@@ -16,10 +16,10 @@ D = "Sources/SillHost/DarkenPolicy.swift"
 V = "Sources/StreamProtocol/Viewport.swift"
 H = "Sources/StreamProtocol/Compatibility.swift"
 M = [
-    ("an iPad asks", P, "        phone && !onExternalDisplay && width > height\n", "        !onExternalDisplay && width > height\n"),
-    ("an external display ignored", P, "        phone && !onExternalDisplay && width > height\n", "        phone && width > height\n"),
-    ("upright asks", P, "        phone && !onExternalDisplay && width > height\n", "        phone && !onExternalDisplay && width < height\n"),
-    ("a square asks", P, "        phone && !onExternalDisplay && width > height\n", "        phone && !onExternalDisplay && width >= height\n"),
+    ("an iPad asks", P, "        phone && !onExternalDisplay && width > 0 && height > 0\n", "        !onExternalDisplay && width > 0 && height > 0\n"),
+    ("an external display ignored", P, "        phone && !onExternalDisplay && width > 0 && height > 0\n", "        phone && width > 0 && height > 0\n"),
+    ("upright does not ask", P, "        phone && !onExternalDisplay && width > 0 && height > 0\n", "        phone && !onExternalDisplay && width > height\n"),
+    ("an unmeasured space asks", P, "        phone && !onExternalDisplay && width > 0 && height > 0\n", "        phone && !onExternalDisplay\n"),
     ("the viewport's word not kept", V, "        self.macScreen = macScreen\n", ""),
     ("the hello's word not kept", H, "        self.macScreen = macScreen\n", ""),
     ("nil taken as asking", C, "    static func asks(_ said: Bool?) -> Bool { said == true }", "    static func asks(_ said: Bool?) -> Bool { said != false }"),

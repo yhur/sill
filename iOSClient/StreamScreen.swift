@@ -1764,8 +1764,7 @@ private struct TopBar: View {
             button(open: keyboardShown, symbol: "keyboard", label: "Keyboard",
                    accessibilityLabel: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
                    action: { setSettings(false, false); toggleKeyboard() })
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
+                .modifier(KeyboardButtonGate())
 
             // The Desktop button was here; this fork streams only the Virtual Desktop, so there is no stop to step to
             // (docs/steps/2026-12-13-desktop-only.md, "Desktop button removed").

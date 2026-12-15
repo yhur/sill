@@ -520,16 +520,10 @@ struct PortraitStreamScreen: View {
     private func phoneRow1(_ layout: PhonePortraitLayout) -> some View {
         let width = layout.buttons[PhonePortraitLayout.Button.apps.rawValue].width
         return HStack(spacing: PhonePortraitLayout.gap) {
-            Color.clear.frame(width: width, height: layout.row1.height)
+            // No touch-mode button upright (Yoonseok, 2026-12-15: "the Trackpad/Touch control is only relevant to the
+            // landscpe only"): the picture is for looking here, and the pad below is the pointer.
+            Color.clear.frame(width: 2 * width + PhonePortraitLayout.gap, height: layout.row1.height)
                 .accessibilityHidden(true)
-
-            // This fork (Yoonseok, 2026-12-14: "i need to access the touchmode(direct touch / trackpad) often"): the touch
-            // mode, where Aa was; a tap changes it, as the Settings panel's control does (TouchMode.defaultsKey).
-            barButton(open: false, symbol: TouchMode.stored(barTouchModeRaw).barSymbol, label: TouchMode.stored(barTouchModeRaw).barLabel,
-                      width: width, accessibilityLabel: "Touch mode: \(TouchMode.stored(barTouchModeRaw).title). Tap to change.",
-                      action: { barTouchModeRaw = TouchMode.stored(barTouchModeRaw).other.rawValue })
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
 
             // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
 
@@ -539,8 +533,7 @@ struct PortraitStreamScreen: View {
                           setSettings(false, false)
                           overlay.toggleKeyboard()
                       })
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
+                .modifier(KeyboardButtonGate())
 
             settingsButton(width: width)
                 .opacity(scaleOpen ? 0 : 1)
@@ -586,13 +579,17 @@ struct PortraitStreamScreen: View {
                          macTakesPinch: { PinchRouting.macTakes(client.hostPinch) },
                          macHasISOKeys: { ISOKeys.macHasThem(keyRepeat: client.hostKeyRepeat) },
                          readZoom: { [zoom] in zoom.zoom },
-                         writeZoom: { [zoom] in zoom.set($0) })
+                         writeZoom: { [zoom] in zoom.set($0) },
+                         // An iPhone upright: the picture is for looking; two fingers zoom and move it, and the pad
+                         // below is the Mac's pointer (docs/steps/2026-12-15-desktop-iphone.md, "Upright: the picture is for looking").
+                         viewOnly: metrics.phone)
             // Trackpad mode (TouchMode, #178): the whole picture is the Mac's trackpad, as StreamScreen's is, over
             // the one below it in the halves and on a phone upright. Its clicks carry the key row's latch and lock
             // as the input view's touches do, only while the row shows them (`keys`, #268); and it takes this
             // screen's Follow the Pointer link as the pad below does, with nothing to follow: no pinch reaches
             // the picture in Trackpad mode, and the mode's change gave back the whole picture (#327).
-            if touchMode == .trackpad {
+            // Never on an iPhone upright, where touch mode is not offered (the picture is for looking).
+            if touchMode == .trackpad, !metrics.phone {
                 TrackpadView(send: { client.sendInput($0) },
                              setPointer: { client.setOwnPointer($0, from: .trackpad) },
                              feed: { let f = client.pointerFeedState; return (f.anchor, f.reseeds) },
@@ -986,6 +983,7 @@ private struct KeyRow: View {
                     .font(.system(size: 20))
                     .foregroundStyle(keyboardShown ? Palette.accent : Palette.text)
             }
+            .modifier(KeyboardButtonGate())
         case .spotlight:
             cap(open: false, label: "Open Spotlight on the Mac", action: { tap(key) }) {
                 Image(systemName: Spotlight.symbol)
