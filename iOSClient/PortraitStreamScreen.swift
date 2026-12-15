@@ -646,6 +646,8 @@ struct PortraitStreamScreen: View {
                  locked: locked,
                  verticalSpan: verticalSpan,
                  sendGesture: { client.sendGesture($0, fingers: $1) })
+            // An iPhone upright, the picture zoomed: where the zoomed part and the pointer are on the desktop (PadMap).
+            .overlay { if metrics.phone { PadMap(client: client, zoom: zoom, screenScale: displayScale) } }
     }
 
     /// Leave's old slot: Disconnect is the Settings panel's pinned last row now.
@@ -1246,5 +1248,55 @@ private struct PhoneKeyStrip<Cap: View>: View {
             ? [.init(color: .black, location: 1 - span), .init(color: .clear, location: 1)]
             : [.init(color: .black, location: 1)]
         return LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// On the upright pad while the picture is zoomed (Yoonseok, 2026-12-15: "when zoomed in, show the zoomed area as square
+/// on the trackpad. just square. and show a dot for the pointer position ... the trackpad itself is the whole desktop
+/// dimension"; docs/steps/2026-12-15-desktop-iphone.md, "The pad's map"): the pad's own edges stand for the whole
+/// desktop, a rectangle for the part of it the zoomed picture shows, a dot for the Mac's pointer. A picture only: it
+/// takes no touch and changes nothing of how the pad moves the pointer. Nothing at 1×.
+private struct PadMap: View {
+    let client: StreamClient
+    @ObservedObject var zoom: StreamZoomModel
+    let screenScale: CGFloat?
+
+    var body: some View {
+        if let seen = Self.seen(zoom.zoom, videoSize: client.videoSize, screenScale: screenScale) {
+            GeometryReader { geo in
+                let w = geo.size.width, h = geo.size.height
+                ZStack(alignment: .topLeading) {
+                    Rectangle()
+                        .strokeBorder(Color.white.opacity(0.55), lineWidth: 1.5)
+                        .background(Rectangle().fill(Color.white.opacity(0.06)))
+                        .frame(width: max(8, seen.width * w), height: max(8, seen.height * h))
+                        .offset(x: seen.minX * w, y: seen.minY * h)
+                    // The pointer: the feed's anchor (the newer of the Mac's report and this device's last move), read
+                    // as the screen refreshes, so the dot moves with the pad and with the Mac's own mouse.
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                        if let at = client.pointerFeedState.anchor {
+                            Circle()
+                                .fill(Palette.accent)
+                                .frame(width: 9, height: 9)
+                                .offset(x: min(max(at.x, 0), 1) * w - 4.5, y: min(max(at.y, 0), 1) * h - 4.5)
+                        }
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// The part of the frame the zoomed pane shows, as fractions of the frame; nil at 1× or before a picture.
+    static func seen(_ z: StreamZoom, videoSize: CGSize, screenScale: CGFloat?) -> CGRect? {
+        guard z.isZoomed, z.pane.width > 0, z.pane.height > 0 else { return nil }
+        let video = HEVCDisplayView.videoRect(in: CGRect(origin: .zero, size: z.pane), videoSize: videoSize, screenScale: screenScale)
+        guard !video.isEmpty else { return nil }
+        let part = z.visibleRect(in: z.pane).intersection(video)
+        guard !part.isNull, part.width > 0, part.height > 0 else { return nil }
+        return CGRect(x: (part.minX - video.minX) / video.width, y: (part.minY - video.minY) / video.height,
+                      width: part.width / video.width, height: part.height / video.height)
     }
 }

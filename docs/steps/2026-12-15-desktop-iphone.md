@@ -85,3 +85,15 @@ for its pane, which held one app's window and little else. `MacScreen.asks` no l
 iPhone with no external display asks for the Mac's own screen whichever way it is held (the Mac's side is unchanged:
 no Virtual Desktop, the screen as it is, darkened). With an external display it is the Virtual Desktop as before. The
 mac-screen check and its mutants say the new rule. My reading of "maximizing the one app"; not confirmed by Yoonseok yet.
+
+**The pointer out of the zoomed picture's sight** (Yoonseok, 2026-12-15: "if I zoom in and the pointer is out of sight,
+then I can't have the pointer to the visible area"). Tried and taken out the same hour: a pad move that started an
+out-of-sight pointer from the middle of what shows. Yoonseok: "I don't like this fix. it's adding some sort of mapping
+... I just want the pointer native, but can be pulled in if I touch drag enough naturally". Why a drag did not bring it
+in is not found yet (asked what he saw).
+
+**The pad's map** (Yoonseok's own answer to the pointer out of sight, 2026-12-15: "when zoomed in, show the zoomed area
+as square on the trackpad. just square. and show a dot for the pointer position", "the trackpad itself is the whole
+desktop dimension"). `PadMap`, over the upright pad on an iPhone while the picture is zoomed: the pad's edges are the
+whole desktop, a rectangle is the part the zoomed picture shows, a dot is the pointer (the feed's anchor, read 30 times
+a second). It takes no touch and the pad moves the pointer as ever. Compiled; not yet tried on the phone.
