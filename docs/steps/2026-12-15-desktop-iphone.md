@@ -483,3 +483,16 @@ at its leaving.
 to the iPhone no more than on the 13th and 14th (seldom over 60 a second), the sound sent since the 13th. macOS and iOS
 were both updated on the 15th (27.3), which he named as a factor; the phone was not measured (xctrace: "Timed out
 waiting for device to boot"). If it stays warm: the zoom map on the pad redraws 30 times a second while it shows.
+
+**The phone profiled, and a silent Mac sends no sound (2026-12-16).** yPhone with its monitor, Instruments' Activity
+Monitor over the network, two 15 s recordings, as shares of one core: backboardd 28 and 32 %, Sill 18 and 23 %, audiomxd
+with mediaplaybackd 30 and 12 %, the kernel 20 and 13 %, videocodecd 3 and 5 %, the profiler's own 17 %; every process
+142 and 151 %. A Time Profiler of Sill (14 %): its main thread 2.9 %, its queues 10.7 %, over half of that threads
+starting, waiting and the network's calls; no function of Sill's over 0.6 %. So nothing of this fork's is spinning; the
+steady cost that could be dropped was the sound, a hundred packets a second of silence.
+"ok don't send audio if no audio": `SilenceGate` (AudioSourceRule.swift) in AudioCapture: after 0.5 s of samples all
+under −80 dB no chunk goes to the encoder; the first with sound passes behind the silent one before it. The packetizer
+sees a gap and starts a new segment; a device's engine stops by itself after 10 s without a packet. `sendSilence` 1 in
+the defaults sends silence as before. Its cases are in the audio-packetizer check (112 checks). In the log with a
+device, 08:27: of 60 s, 51 with `aud.quiet` and no `aud.sent`, 8 with sound (he played some). Not measured: the phone
+after it (the recording was stopped), and whether a sound's start is whole to the ear.

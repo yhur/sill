@@ -41,6 +41,10 @@ final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCStreamDelegat
     private var tally = AudioBufferTally()
     private var tallyStart: Double?
     private var tallyDone = false
+    /// A silent Mac sends no sound (SilenceGate); `sendSilence` 1 in the defaults sends it as before.
+    private var gate = SilenceGate<PCMChunk>()
+    private let sendsSilence = UserDefaults.standard.bool(forKey: "sendSilence")
+    private var quietSaid = false
     private var clockWarned = false
     private var layoutWarned = false
 
@@ -152,7 +156,17 @@ final class AudioCapture: NSObject, AudioSource, SCStreamOutput, SCStreamDelegat
                 print(tally.line)
             }
         }
-        onPCM?(PCMChunk(samples: samples, channels: 2, sampleRate: rate, hostTime: time))
+        let chunk = PCMChunk(samples: samples, channels: 2, sampleRate: rate, hostTime: time)
+        if sendsSilence { onPCM?(chunk); return }
+        let passed = gate.pass(chunk, seconds: Double(frames) / rate, silent: SilenceGate<PCMChunk>.silent(samples))
+        if passed.isEmpty {
+            Stats.shared.bump("aud.quiet")
+            if !quietSaid {
+                quietSaid = true
+                print("Audio: this Mac is silent; no sound is sent until it plays again (said once; aud.quiet counts the buffers held back).")
+            }
+        }
+        for c in passed { onPCM?(c) }
     }
 
     /// The buffer's samples as interleaved stereo Float32, read in place (the block buffer kept alive

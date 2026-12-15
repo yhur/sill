@@ -181,6 +181,42 @@ struct PCMLayout: Equatable, CustomStringConvertible {
     }
 }
 
+/// Whether a captured chunk goes on to the encoder, so that a silent Mac sends no sound at all (Yoonseok, 2026-12-16:
+/// "don't send audio if no audio"; the phone's profile that day: a hundred packets a second of silence each woke the
+/// app and the radio and kept iOS's audio running, docs/steps/2026-12-15-desktop-iphone.md). ScreenCaptureKit keeps
+/// delivering buffers while nothing plays, every sample zero. After `hold` seconds of them in a row the chunks stop;
+/// the first with sound passes again, behind the silent one before it (`pass`'s first), so the codec starts on silence
+/// and the sound's first frames are whole. To the packetizer the pause is a gap in the capture: the segment ends and a
+/// new one starts (docs/audio-plan.md §4.4), which a device fades out of and places by its stamp, and with nothing for
+/// ten seconds its engine stops (rule 14). Pure.
+struct SilenceGate<Chunk> {
+    /// A pause in speech or between songs is no reason to end a segment.
+    static var hold: Double { 0.5 }
+    /// A sample no louder than this is silence: −80 dB of full scale, under any sound and over a zero's rounding.
+    static var floor: Float { 0.0001 }
+
+    private var quietFor = 0.0
+    private var held: Chunk?
+    /// Chunks held back since the last one passed, for the count in the log.
+    private(set) var closed = false
+
+    static func silent(_ samples: [Float]) -> Bool { !samples.contains { abs($0) > floor } }
+
+    /// The chunks to pass on for this one, oldest first: none while it is closed.
+    mutating func pass(_ chunk: Chunk, seconds: Double, silent: Bool) -> [Chunk] {
+        guard silent else {
+            let before = closed ? held : nil
+            quietFor = 0; held = nil; closed = false
+            return before.map { [$0, chunk] } ?? [chunk]
+        }
+        quietFor += seconds
+        guard quietFor > Self.hold else { return [chunk] }
+        closed = true
+        held = chunk
+        return []
+    }
+}
+
 /// The first minute of a capture's buffers, for the one line P2 records: how many, how close their
 /// time stamps kept to contiguous (a buffer expected where the one before ended), how many were
 /// further off than the packetizer's tolerance (a quarter of a buffer: each such one starts a new

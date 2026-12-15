@@ -334,5 +334,27 @@ do {
           "1024-frame buffers take 5.3 ms of jitter: \(q.line)")
 }
 
+// SilenceGate: a silent Mac sends nothing after its hold, and the sound comes back behind one silent chunk.
+do {
+    var g = SilenceGate<Int>()
+    var out: [Int] = []
+    // 20 ms chunks: 10 with sound, 40 silent (0.8 s), 5 with sound.
+    for i in 0..<55 { out += g.pass(i, seconds: 0.02, silent: (10..<50).contains(i)) }
+    // Silent chunks 10...33 pass (the hold: 24 of them, 0.48 s; the 25th's sum is a hair over 0.5 in floating point
+    // and is the first held back), 34...48 are dropped, 49 comes back ahead of 50.
+    check(Array(out.prefix(34)) == Array(0..<34), "the hold passes half a second of silence: \(out.prefix(36))")
+    check(out == Array(0..<34) + Array(49..<55), "then nothing, and the last silent chunk ahead of the sound: \(out)")
+    check(!g.closed, "open again with the sound")
+    var h = SilenceGate<Int>()
+    var kept = 0
+    for i in 0..<500 { kept += h.pass(i, seconds: 0.02, silent: i % 20 != 0).count }
+    check(kept == 500, "a sound every 0.4 s never closes it: \(kept)")
+    var z = SilenceGate<Int>()
+    var first = 0
+    for i in 0..<100 { first += z.pass(i, seconds: 0.02, silent: true).count }
+    check(first == 24 && z.closed, "silence from the start: the hold's 24 chunks and no more: \(first)")
+    check(SilenceGate<Int>.silent([0, 0.00005, -0.0001]) && !SilenceGate<Int>.silent([0, 0.001]), "silence is under −80 dB")
+}
+
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
