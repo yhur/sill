@@ -346,3 +346,7 @@ login at the Mac.
 Yoonseok, 2026-12-15: "when the remote disconnects, let the local show the login panel". The lock after the last device
 leaves existed with a 30 s wait (black meanwhile); the coordinator now gives PrivacyLock a wait of 0 (`lockWaitNow`), so
 a device that left is followed by the lock at once. A dropped connection the same (his clarification: no black, no hint, "show the login panel right away"), so a device whose connection broke types the password when it is back.
+
+After the lock at once, his fingerprint at the Mac: "it unlocks and it goes black for a while then come back". The log:
+the mirror was kept through the lock, and at the settled unlock `blackMirrors` made it black again until the Virtual
+Desktop's 5 s after the unlock. Now an unlock with no device connected ends the mirror and releases the Virtual Desktop.

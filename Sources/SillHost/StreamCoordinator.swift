@@ -4895,6 +4895,14 @@ package final class StreamCoordinator {
         }
         if blankLit {
             blankLit = false
+            // Unlocked with no device connected: its person is at the Mac (Yoonseok, 2026-12-15: after his fingerprint
+            // "it unlocks and it goes black for a while then come back"). The mirror ends and the Virtual Desktop goes now.
+            if connections.isEmpty, !lockReading.locked {
+                desktopLife.release(at: CFAbsoluteTimeGetCurrent())
+                endBlank(why: "unlocked with no device connected")
+                lookAtVirtualDesktop()
+                return
+            }
             print("Blank Mac screen (mirror trial): its screen shows black again.")
         }
         for id in blankMirrored {
