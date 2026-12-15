@@ -250,7 +250,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     init(model: AppModel) {
         self.model = model
         card = NSHostingView(rootView: LiveStatusCard(model: model))
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)   // the lozenge is wider than a square
         super.init()
         item.autosaveName = "SillStatusItem"
         menu.delegate = self

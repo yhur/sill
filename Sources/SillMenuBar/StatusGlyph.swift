@@ -1,14 +1,13 @@
 import AppKit
 
-/// The status item's image: design/AppIcon.svg reduced to a menu bar template. The iMac is an
-/// outline with its stand, the iPad sits tilted in its screen as in the icon, and the state shows
-/// on the iPad: empty (idle), a dot (a device is connected), a window (streaming), or a badge at
-/// the lower right (Sill needs attention).
+/// The status item's image: a display's outline with an iPhone at its lower right, where the system's Screen
+/// Sharing item has a person (Yoonseok, 2026-12-15: "I like the desktop and a man icon ... replace the human with
+/// iphone and use that as the menu bar icon"). The iPhone is an outline, a little past the display's right edge and foot; a
+/// device connected shows by the coloured lozenge (`coloured`); a badge at the lower left says Sill needs attention.
 ///
-/// Drawn in code from the SVG's own coordinates, so there is no asset to keep in sync, and marked
-/// as a template so the menu bar tints it for light and dark bars and highlights it when the menu
-/// is open. `symbolFallback` (SF Symbol macbook.and.ipad) is the stand-in if this drawing is ever
-/// dropped; the previews render both side by side.
+/// Drawn in code, in points, so there is no asset to keep in sync, and marked as a template so the menu bar tints it
+/// for light and dark bars and highlights it when the menu is open. `symbolFallback` is the stand-in if this drawing
+/// is ever dropped; the previews render both side by side.
 enum StatusGlyph {
     enum State: Equatable, CaseIterable { case idle, connected, streaming, attention }
 
@@ -21,78 +20,76 @@ enum StatusGlyph {
         return image
     }()
 
+    /// With a device connected the drawing is white on a coloured lozenge, as the system's own Screen Sharing item is
+    /// while a screen is shared (Yoonseok, 2026-12-15: "color the background when it is connected"): no template then,
+    /// since a template has one colour.
+    static let lozenge = NSSize(width: 36, height: 22)   // a capsule, as the system's
+    static let lozengeColor = NSColor(srgbRed: 0.43, green: 0.48, blue: 0.96, alpha: 1)
+    static func coloured(_ state: State) -> Bool { state == .connected || state == .streaming }
+
     static func image(_ state: State) -> NSImage {
-        let image = NSImage(size: size, flipped: true) { _ in
+        let filled = coloured(state)
+        let image = NSImage(size: filled ? lozenge : size, flipped: true) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            draw(state, in: ctx)
+            guard filled else { draw(state, in: ctx, color: .black); return true }
+            ctx.setFillColor(lozengeColor.cgColor)
+            ctx.addPath(rounded(CGRect(origin: .zero, size: lozenge), lozenge.height / 2))
+            ctx.fillPath()
+            ctx.translateBy(x: (lozenge.width - size.width) / 2, y: (lozenge.height - size.height) / 2)
+            draw(state, in: ctx, color: .white)
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = !filled
         image.accessibilityDescription = "Sill"
         return image
     }
 
-    // MARK: Geometry, in AppIcon.svg units (1024 grid; the iMac group's 56-unit shift applied)
+    // MARK: Geometry, in points (the image is flipped: y grows downward)
 
-    /// Units → points: the drawing spans the iMac's 536-unit height (body top to foot bottom) in
-    /// 16 pt, centred in the image.
-    private static let scale: CGFloat = 16 / 536
-    private static let origin = CGPoint(x: 176 - (size.width / scale - 672) / 2, y: 232 - 1 / scale)
-
-    private static func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-        CGRect(x: (x - origin.x) * scale, y: (y - origin.y) * scale, width: w * scale, height: h * scale)
-    }
+    /// The display: its outline's outer edge, stroked inside it.
+    private static let display = CGRect(x: 0.5, y: 2.5, width: 18, height: 13)
+    /// The iPhone, over the display's lower right corner and a little past its right edge and foot, the size of the person in the
+    /// system's Screen Sharing item (Yoonseok, 2026-12-15: "the square to cover whole just like the Apple's and the
+    /// iphone just size of the human").
+    private static let phone = CGRect(x: 14.5, y: 8.5, width: 5.5, height: 8.5)
 
     private static func rounded(_ r: CGRect, _ radius: CGFloat) -> CGPath {
-        CGPath(roundedRect: r, cornerWidth: radius * scale, cornerHeight: radius * scale, transform: nil)
+        CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
-    private static func draw(_ state: State, in ctx: CGContext) {
-        ctx.setFillColor(NSColor.black.cgColor)
-        ctx.setStrokeColor(NSColor.black.cgColor)
+    private static func draw(_ state: State, in ctx: CGContext, color: NSColor) {
+        ctx.setFillColor(color.cgColor)
+        ctx.setStrokeColor(color.cgColor)
 
-        // The iMac: body outline (stroked inside the SVG's 672×456 rectangle), neck and foot.
-        let stroke: CGFloat = 50                              // 1.5 pt
-        ctx.setLineWidth(stroke * scale)
-        ctx.addPath(rounded(rect(176 + stroke / 2, 232 + stroke / 2, 672 - stroke, 456 - stroke), 60 - stroke / 2))
-        ctx.strokePath()
-        ctx.fill(rect(480, 686, 64, 50))
-        ctx.addPath(rounded(rect(372, 728, 280, 40), 20))
-        ctx.fillPath()
-
-        // The iPad, tilted -5° like the icon's, centred in the iMac's screen: an outline whose
-        // screen shows the state.
-        let center = rect(512, 460, 0, 0).origin
+        // The iPhone, and the attention badge, stand clear of the display's outline: the outline is clipped out
+        // around them (a clip, not the clear blend mode, which on the coloured lozenge would need a layer of its own).
+        let badgeSize = size.height * 0.42
+        let badge = CGRect(x: 0, y: size.height - badgeSize, width: badgeSize, height: badgeSize)
+        let stroke: CGFloat = 1.5
         ctx.saveGState()
-        ctx.translateBy(x: center.x, y: center.y)
-        ctx.rotate(by: -5 * .pi / 180)
-        let pad = CGRect(x: -180 * scale, y: -125 * scale, width: 360 * scale, height: 250 * scale)
-        let border: CGFloat = 40                              // 1.2 pt
-        ctx.setLineWidth(border * scale)
-        ctx.addPath(CGPath(roundedRect: pad.insetBy(dx: border / 2 * scale, dy: border / 2 * scale),
-                           cornerWidth: 24 * scale, cornerHeight: 24 * scale, transform: nil))
+        ctx.addRect(CGRect(origin: .zero, size: size).insetBy(dx: -4, dy: -4))
+        ctx.addPath(rounded(phone.insetBy(dx: -1, dy: -1), 2.4))
+        if state == .attention { ctx.addEllipse(in: badge.insetBy(dx: -1.8, dy: -1.8)) }
+        ctx.clip(using: .evenOdd)
+        ctx.setLineWidth(stroke)
+        ctx.addPath(rounded(display.insetBy(dx: stroke / 2, dy: stroke / 2), 2.5))
         ctx.strokePath()
-        switch state {
-        case .connected:
-            let d: CGFloat = 70 * scale
-            ctx.fillEllipse(in: CGRect(x: -d / 2, y: -d / 2, width: d, height: d))
-        case .streaming:
-            let window = pad.insetBy(dx: (border + 30) * scale, dy: (border + 30) * scale)
-            ctx.addPath(CGPath(roundedRect: window, cornerWidth: 12 * scale, cornerHeight: 12 * scale, transform: nil))
-            ctx.fillPath()
-        case .idle, .attention:
-            break
-        }
+        // The screen inside the outline, faint, a gap in from it, as the system's Screen Sharing item has (his
+        // enlargement of it, 2026-12-15: "the big white line square, and some different colored box in it").
+        ctx.setFillColor(color.withAlphaComponent(0.3).cgColor)
+        ctx.addPath(rounded(display.insetBy(dx: stroke + 1, dy: stroke + 1), 1))
+        ctx.fillPath()
+        ctx.setFillColor(color.cgColor)
         ctx.restoreGState()
 
-        // Attention: a dot at the lower right, cut out of whatever it overlaps.
-        if state == .attention {
-            let d = size.height * 0.42
-            let dot = CGRect(x: size.width - d, y: size.height - d, width: d, height: d)
-            ctx.setBlendMode(.clear)
-            ctx.fillEllipse(in: dot.insetBy(dx: -1.5, dy: -1.5))
-            ctx.setBlendMode(.normal)
-            ctx.fillEllipse(in: dot)
-        }
+        // Always an outline, never filled (Yoonseok, 2026-12-15: "the iphone move to the right, a little protruded.
+        // and the unfilled iphone"): connected and streaming look the same, on the lozenge.
+        let border: CGFloat = 1.1
+        ctx.setLineWidth(border)
+        ctx.addPath(rounded(phone.insetBy(dx: border / 2, dy: border / 2), 1.5 - border / 2))
+        ctx.strokePath()
+
+        // Attention: a dot at the lower left.
+        if state == .attention { ctx.fillEllipse(in: badge) }
     }
 }

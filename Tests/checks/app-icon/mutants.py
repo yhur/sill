@@ -143,7 +143,7 @@ WIRING = [
     ("A8 a preview of an icon no choice names", XC + "/AppIconRetroHomagePreview.imageset/Contents.json", "", '{"images":[]}', None),
     ("M1 Sill for Mac's icon another", "Packaging/Info.plist", "<key>CFBundleIconName</key>\n\t<string>AppIcon</string>",
      "<key>CFBundleIconName</key>\n\t<string>AppIconCommunity</string>", 1),
-    ("M2 make-app.sh compiling the community's for Sill for Mac", "Scripts/make-app.sh", 'doc="$PWD/Packaging/AppIcon.icon"',
+    ("M2 make-app.sh compiling the community's for Sill for Mac", "Scripts/make-app.sh", 'doc="$PWD/Packaging/iPhone/AppIcon.icon"',
      'doc="$PWD/Packaging/AppIconCommunity.icon"', 1),
 ]
 # What the check reads, copied for the wiring's mutants: the project, every document in Packaging, the asset

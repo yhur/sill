@@ -212,7 +212,7 @@ func pngHeader(_ p: String) -> (width: Int, height: Int, depth: Int)? {
 
 for choice in C.allCases {
     // This fork's iPhone branch (docs/steps/2026-12-15-desktop-iphone.md): the iOS app's primary icon is its own document,
-    // Packaging/iPhone/AppIcon.icon (an iPhone and a desktop); Sill for Mac keeps Packaging/AppIcon.icon.
+    // Packaging/iPhone/AppIcon.icon (an iPhone and a desktop); Sill for Mac compiles the same document (make-app.sh).
     let doc = choice == .original ? "Packaging/iPhone/AppIcon.icon" : "Packaging/\(choice.iconName).icon"
     let ref = pbx.split(separator: "\n").first { $0.contains("/* \(choice.iconName).icon */ = {isa = PBXFileReference;") }.map(String.init) ?? ""
     check("\(doc) is in the project as an Icon Composer document at ../\(doc)",
@@ -248,8 +248,8 @@ check("every icon preview in the asset catalog is a choice's (\(previewSets.coun
 let macInfo = read("Packaging/Info.plist") ?? ""
 check("Sill for Mac's icon is the original (Packaging/Info.plist's CFBundleIconName is AppIcon)",
       macInfo.range(of: "<key>CFBundleIconName</key>\\s*<string>\(C.standard.iconName)</string>", options: .regularExpression) != nil)
-check("Scripts/make-app.sh compiles the original's document for Sill for Mac, and no alternate",
-      (read("Scripts/make-app.sh") ?? "").contains("[ -d Packaging/\(C.standard.iconName).icon ]")
+check("Scripts/make-app.sh compiles the iPhone's primary document for Sill for Mac, and no alternate",
+      (read("Scripts/make-app.sh") ?? "").contains("[ -d Packaging/iPhone/\(C.standard.iconName).icon ]")
       && C.alternateIconNames.allSatisfy { !(read("Scripts/make-app.sh") ?? "").contains("doc=\"$PWD/Packaging/\($0).icon\"") })
 
 print("app-icon: \(passes) passed, \(fails) failed")

@@ -18,7 +18,7 @@
 # macOS belongs to an app bundle. Screen Recording, Accessibility, Local Network and Login Items
 # are granted to the CFBundleIdentifier plus the code's designated requirement. So: swift build,
 # wrap the SillMenuBar executable with Packaging/Info.plist and an icon compiled from
-# Packaging/AppIcon.icon, sign the whole bundle last, verify.
+# Packaging/iPhone/AppIcon.icon, sign the whole bundle last, verify.
 #
 # Grants survive rebuilds only with a real identity: its designated requirement names the bundle ID
 # and the certificate, not this binary. Ad hoc ("-") is a hash of this exact build, so every
@@ -116,8 +116,9 @@ if [ "${SILL_RELEASE_NIGHTLY:-}" = 1 ]; then
 fi
 printf 'APPL????' > "$stage/Contents/PkgInfo"
 
-# The icon. Packaging/AppIcon.icon, the Icon Composer document both apps use (design/AppIcon.svg's
-# iMac and iPad in layers, so the system draws them in Liquid Glass; design/README.md), goes to
+# The icon. Packaging/iPhone/AppIcon.icon, the Icon Composer document both apps use on this fork (a desktop
+# monitor and an iPhone in layers, so the system draws them in Liquid Glass; Yoonseok, 2026-12-15: "I want the
+# mac use the same icon as the iphone/ipad's"; the original's Packaging/AppIcon.icon is no longer the Mac's), goes to
 # actool, the compiler Xcode uses, which turns it into Assets.car (macOS 26+ masks and lights it)
 # plus an AppIcon.icns masked for macOS 14–15; a legacy .icns alone shows shrunk inside a grey tile
 # (seen on macOS 27). Sill for Mac keeps this one icon: the iOS app's alternate icons
@@ -127,10 +128,10 @@ printf 'APPL????' > "$stage/Contents/PkgInfo"
 icon_out="$PWD/.build/icon"   # absolute: actool resolves relative paths in its helper's directory, not ours
 if [ ! -f "$icon_out/compiled/Assets.car" ] || [ design/AppIcon.svg -nt "$icon_out/compiled/Assets.car" ] \
    || [ "$0" -nt "$icon_out/compiled/Assets.car" ] \
-   || { [ -d Packaging/AppIcon.icon ] && [ -n "$(find Packaging/AppIcon.icon -newer "$icon_out/compiled/Assets.car" 2>/dev/null)" ]; }; then
+   || { [ -d Packaging/iPhone/AppIcon.icon ] && [ -n "$(find Packaging/iPhone/AppIcon.icon -newer "$icon_out/compiled/Assets.car" 2>/dev/null)" ]; }; then
     rm -rf "$icon_out"; mkdir -p "$icon_out/compiled"
-    if [ -d Packaging/AppIcon.icon ]; then
-        doc="$PWD/Packaging/AppIcon.icon"
+    if [ -d Packaging/iPhone/AppIcon.icon ]; then
+        doc="$PWD/Packaging/iPhone/AppIcon.icon"
     else
         doc="$icon_out/AppIcon.icon"
         mkdir -p "$doc/Assets"
@@ -144,7 +145,7 @@ if [ ! -f "$icon_out/compiled/Assets.car" ] || [ design/AppIcon.svg -nt "$icon_o
 }
 JSON
     fi
-    if [ -f "$doc/icon.json" ] && { [ "$doc" = "$PWD/Packaging/AppIcon.icon" ] || [ -f "$doc/Assets/Sill.png" ]; }; then
+    if [ -f "$doc/icon.json" ] && { [ "$doc" = "$PWD/Packaging/iPhone/AppIcon.icon" ] || [ -f "$doc/Assets/Sill.png" ]; }; then
         xcrun actool --compile "$icon_out/compiled" --platform macosx --minimum-deployment-target 14.0 \
             --app-icon AppIcon --output-partial-info-plist "$icon_out/partial.plist" "$doc" >/dev/null \
             || echo "warning: actool could not compile the icon; Sill.app gets the generic icon" >&2

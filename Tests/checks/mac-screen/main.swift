@@ -268,10 +268,11 @@ for door in ["        if let hello { onClientArriving?(connection, hello) }\n   
     check(server.contains(door), "the hello before the registration: \(door.prefix(60))")
 }
 let viewport = source("iOSClient/StreamClient+Viewport.swift")
-check(viewport.contains("v = ExternalPicture.shared.viewport(v, for: self)\n        v.macScreen = asks"), "every viewport carries the word")
+// Between the two, since 2026-12-15, the Virtual Desktop's own size with no monitor (SoloDesktop).
+check(viewport.contains("v = ExternalPicture.shared.viewport(v, for: self)\n        if !external { v = SoloDesktop.viewport(v) }\n        v.macScreen = asks"), "every viewport carries the word")
 check(viewport.contains("let external = ExternalPicture.shared.takesPicture"), "an external display taking the picture says no")
 let client = source("iOSClient/StreamClient.swift")
-check(client.contains("Self.helloPayload(macScreen: Self.macScreenNow())") && client.contains("macScreen: macScreen))"), "the hello carries the word")
+check(client.contains("Self.helloPayload(macScreen: Self.macScreenNow())") && client.contains("offConsoleView: LockedMac.viewGeneration, macScreen: macScreen,"), "the hello carries the word")
 
 print("mac-screen: \(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

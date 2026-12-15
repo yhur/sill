@@ -449,3 +449,21 @@ Two-finger swipe back from the upright pad: "it sometimes work ... I see some pu
 taken out once settled). Twelve of his swipes, 21:22 to 21:23: fingers down 268–876 pt across in 6–18 events, each
 followed by a coast of 1214–3225 pt over 0.8–3.1 s. So not too small on the iPad, which was the guess. Which of them
 went back is not known yet; nothing in how the swipe is sent has changed.
+
+**The Mac's icons.** "I want the mac use the same icon as the iphone/ipad's": make-app.sh compiles
+Packaging/iPhone/AppIcon.icon for Sill.app (the app-icon check and its mutant M2 follow). The menu bar's item
+(`StatusGlyph`): a display's outline with an iPhone at its lower right, after the system's Screen Sharing item with the
+person replaced ("replace the human with iphone"), the display the whole item and the iPhone the person's size ("the
+square to cover whole just like the Apple's and the iphone just size of the human"); the iPhone always an outline, a little past
+the display's right edge ("move to the right, a little protruded. and the unfilled iphone"), attention a badge at the
+lower left. Connected or streaming it is white on a coloured lozenge, not a template
+("color the background when it is connected"), a capsule, and the item's length is variable for it. Inside the
+display's outline a faint screen, a gap in from it, as the system's has ("the big white line square, and some different
+colored box in it"; I first read that as a fault in ours and changed the gap round the iPhone from the clear blend mode
+to a clip, which is kept).
+
+**The whole suite, 2026-12-15** (`Tests/checks/run-all.sh`, 89 checks): 86 passed, three failed, each a check this fork's
+work had left behind, none a fault in the code. display-wake counted 38 kinds (43 with 200–204; the rule decides none of
+them a person at the device). mac-screen looked for the viewport's and the hello's old text (SoloDesktop's line sits
+between now; the hello has more fields after `macScreen`). message-reader sent 200 as its unknown kind, which is the
+apps' list now (250). The three and app-icon pass after; the suite was not run whole again.
