@@ -127,7 +127,9 @@ public enum StreamMessageKind: UInt8 {
     //             43's `AudioFormat` and `AudioPackets`), type 3 its end
     //   51–59     free
     //   60, 61    pull request #195's relay (`relayInvite`, `relayJoin`)
-    //   62–249    free
+    //   62–199    free
+    //   200–204   this fork's app beside the monitor (cases above)
+    //   205–249   free
     //   250–254   never a kind: kept for the checks' mutants to renumber kinds onto (docs/audio-plan.md §3.1)
     // Files and photos (Files.swift, docs/files-plan.md), after 48, which the allocation of 2026-11-18 gives
     // the microphone (45 the pen, 46 the camera, 50 #175's cursor kind). Older readers map it to `.unknown`
@@ -135,6 +137,15 @@ public enum StreamMessageKind: UInt8 {
     case fileTransfer = 49   // both ways: JSON FileTransfer — a transfer's offer, answer, acknowledgements, each
                              // file's SHA-256, its result, a cancel, and a device's pick of the Mac's files; only
                              // where kind 34 may go (FilePolicy)
+    // This fork's app beside the monitor (SideApp.swift; docs/steps/2026-12-15-desktop-iphone.md, "An app on the iPhone beside the monitor"). 200–204, far from the
+    // numbers upstream hands out next (51–59), so a later merge of upstream's kinds does not meet them. Only between a
+    // host whose window list says `side` 1 or more and a device whose hello says so; every other peer maps them to
+    // `.unknown` and skips them.
+    case sideApps = 200            // host → device: JSON SideApp.List — the running apps with a window, and the one shown
+    case sidePick = 201            // device → host: JSON SideApp.Pick — show this app on the device, or none
+    case sideParameterSets = 202   // host → device: kind 0's payload, for the app's picture
+    case sideFrame = 203           // host → device: kind 1's payload, for the app's picture
+    case sideKeyframeRequest = 204 // device → host, empty: the app's picture waits for a keyframe
     case unknown = 255       // never sent: what parseHeader yields for a kind this build does not know
 }
 
@@ -174,7 +185,7 @@ public struct StreamMessage {
     /// What a device takes from a host in one message of `kind`.
     public static func maxHostPayload(for kind: StreamMessageKind) -> Int {
         switch kind {
-        case .frame: return maxFramePayload
+        case .frame, .sideFrame: return maxFramePayload
         case .clipboard: return maxClipboardPayload
         default: return maxOtherHostPayload
         }

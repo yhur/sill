@@ -128,9 +128,14 @@ public struct Hello: Codable, Sendable, Equatable {
     /// whether this device asks for the Mac's own screen. Its viewports carry it from then on. Nil from every device before
     /// it, and from one that could not tell: a Mac takes it as false. An older host skips the key unharmed.
     public var macScreen: Bool?
+    /// This fork: `SideApp.generation` from a device that shows an app beside the monitor (kinds 200–204). Nil from
+    /// every other: a host sends it none of them.
+    public var side: Int?
 
     public init(appVersion: String? = nil, build: String? = nil, protocol: Int? = nil, device: String? = nil,
-                audio: [String]? = nil, offConsoleView: Int? = nil, files: Int? = nil, macScreen: Bool? = nil) {
+                audio: [String]? = nil, offConsoleView: Int? = nil, files: Int? = nil, macScreen: Bool? = nil,
+                side: Int? = nil) {
+        self.side = side
         self.appVersion = appVersion; self.build = build; self.protocol = `protocol`; self.device = device
         self.audio = audio
         self.offConsoleView = offConsoleView

@@ -475,6 +475,59 @@ final class StreamClient: ObservableObject {
         onBlank = { view.blank() }
         return view
     }()
+    // MARK: An app beside the monitor (SideApp; docs/steps/2026-12-15-desktop-iphone.md, "An app on the iPhone beside the monitor")
+
+    /// Whether this session's Mac shows an app beside the monitor (`WindowList.side`).
+    @Published private(set) var hostSide = false
+    /// The Mac's running apps, the one on this device now, and why the last pick showed none.
+    @Published private(set) var sideApps: [SideApp.App] = []
+    @Published private(set) var sideShown: String?
+    @Published private(set) var sideNote: String?
+    /// The app's picture's size, zero before its first keyframe.
+    @Published private(set) var sideVideoSize: CGSize = .zero
+    /// The app's picture: made on the main thread at the first pick, read on `queue` from then on.
+    private var sideViewMade: HEVCDisplayView?
+    var sideView: HEVCDisplayView {
+        if let made = sideViewMade { return made }
+        let view = HEVCDisplayView(frame: .zero)
+        view.renderQueue = queue
+        view.onVideoSize = { [weak self] size in self?.sideVideoSize = size }
+        view.onNeedsKeyframe = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.hostSide, self.sideShown != nil else { return }
+                self.send(.sideKeyframeRequest, payload: Data())
+            }
+        }
+        sideViewMade = view
+        return view
+    }
+
+    /// Shows `bundleID`'s window on this device in `room` (points), or sends the shown app home with nil.
+    func pickSide(_ bundleID: String?, room: CGSize, only: Bool = false) {
+        guard hostSide else { return }
+        if bundleID != nil { _ = sideView }
+        send(.sidePick, payload: Wire.encode(SideApp.Pick(bundleID: bundleID, width: Double(room.width), height: Double(room.height),
+                                                           only: only ? true : nil)))
+    }
+
+    private func took(_ list: SideApp.List) {
+        if sideApps != list.apps { sideApps = list.apps }
+        if sideShown != list.shown {
+            if list.shown == nil { sideViewMade?.clear(); sideVideoSize = .zero }
+            sideShown = list.shown
+        }
+        if sideNote != list.note { sideNote = list.note }
+    }
+
+    private func sideReset() {
+        if hostSide { hostSide = false }
+        if !sideApps.isEmpty { sideApps = [] }
+        if sideShown != nil { sideShown = nil }
+        sideNote = nil
+        sideViewMade?.clear()
+        if sideVideoSize != .zero { sideVideoSize = .zero }
+    }
+
     /// On `queue`: the picture removed until the next keyframe (a locked Mac, docs/locked-mac-plan.md).
     /// Nil until the display view exists: then there is no picture to remove.
     var onBlank: (() -> Void)?
@@ -1989,7 +2042,9 @@ final class StreamClient: ObservableObject {
         // The codecs of the Mac's sound it plays: a Mac sends kind 43 only to a device that lists one.
         // No `files`: this fork takes no files from the Mac, so a Mac offers it none (FilePolicy.macOffers).
         return Wire.encode(Hello(appVersion: version, build: build, protocol: SillProtocol.current, device: ClientStatsReporter.deviceName,
-                                 audio: AudioCodec.devicePlays, offConsoleView: LockedMac.viewGeneration, macScreen: macScreen))
+                                 audio: AudioCodec.devicePlays, offConsoleView: LockedMac.viewGeneration, macScreen: macScreen,
+                                 // An iPhone shows an app beside the monitor (SideApp, kinds 200–204).
+                                 side: UIDevice.current.userInterfaceIdiom == .phone ? SideApp.generation : nil))
     }
 
     /// Whether this device asks for the Mac's own screen now (MacScreen.asks), for the hello: an iPhone whose window is
@@ -3537,6 +3592,7 @@ final class StreamClient: ObservableObject {
         hostGestures = nil
         hostPinch = nil
         hostButtons = nil
+        sideReset()
         RawMouse.shared.update(client: self)
         hostKeyRepeat = nil
         remoteRoute = nil
@@ -4171,6 +4227,7 @@ final class StreamClient: ObservableObject {
                 if self.hostGestures != list.gestures { self.hostGestures = list.gestures }
                 if self.hostPinch != list.pinch { self.hostPinch = list.pinch }
                 self.hostButtons = list.buttons
+                if self.hostSide != SideApp.takes(list.side) { self.hostSide = SideApp.takes(list.side) }
                 RawMouse.shared.update(client: self)   // the mouse as it is, when this Mac takes it
                 self.hostKeyRepeat = list.keyRepeat
                 // A locked Mac's list has no windows: the drawer and the panel say why, the cover over the
@@ -4262,6 +4319,15 @@ final class StreamClient: ObservableObject {
                     }
                 }
             }
+        case .sideApps:
+            guard let list = try? JSONDecoder().decode(SideApp.List.self, from: data) else { break }
+            DispatchQueue.main.async { [weak self] in self?.took(list) }
+        case .sideParameterSets:
+            if let ps = ParameterSets(encoded: data) { sideViewMade?.apply(ps) }
+        case .sideFrame:
+            sideViewMade?.enqueue(data, isKeyframe: header.isKeyframe)
+        case .sidePick, .sideKeyframeRequest:
+            break     // a device's own kinds
         case .thumbnail, .appIcon, .appList:
             // Window thumbnails, app icons and the installed apps were the window picker's: this fork shows only
             // the Desktop (docs/steps/2026-12-13-desktop-only.md, "Stage 4"), so a stock Mac's are read and dropped.

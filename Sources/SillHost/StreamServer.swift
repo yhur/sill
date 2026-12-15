@@ -165,6 +165,11 @@ final class StreamServer {
         var audioEpochSent: Int?
         /// Sound messages handed to its connection and not taken yet (`audioCap`).
         var audioUnsent = 0
+        /// Its hello said it shows an app beside the monitor (`Hello.side`, SideApp): it is sent kinds 200, 202 and 203.
+        var takesSide = false
+        /// The app's frames handed to its connection and not taken yet (`sideCap`), and whether it waits for a keyframe.
+        var sideUnsent = 0
+        var sideWaitsKeyframe = true
         /// Its hello said it shows a Mac's off-console view (`Hello.offConsoleView`; docs/off-console-plan.md):
         /// it is sent the view's window list (`broadcastList`), every other device the plain one.
         var viewsOffConsole = false
@@ -1362,6 +1367,7 @@ final class StreamServer {
         // The Mac's sound goes only to a device that said it plays a codec this host makes.
         client.audioCodec = AudioCodec.choose(offered: hello.audio)
         client.viewsOffConsole = (hello.offConsoleView ?? 0) >= LockedMac.viewGeneration
+        client.takesSide = SideApp.takes(hello.side)
         updateAudioListeners()
         onClientHello?(c, hello)
     }
@@ -2021,6 +2027,61 @@ final class StreamServer {
         guard n != audioListeners else { return }
         audioListeners = n
         onAudioListenersChanged?(n)
+    }
+
+    // MARK: An app beside the monitor (SideApp, kinds 200–204)
+
+    /// Network queue: a device that takes the app's picture has missed frames of it and waits for a keyframe.
+    var onSideKeyframeNeeded: (() -> Void)?
+    /// At most this many of the app's frames untaken by a device; past it frames are dropped until a keyframe.
+    private static let sideCap = 6
+
+    /// One message (the list, kind 200) to every ready device that takes the app beside the monitor. Thread-safe.
+    func sendSide(_ message: StreamMessage) {
+        let data = message.serialized()
+        queue.async { [self] in
+            for client in clients.values where client.takesSide && client.connection.state == .ready { send(data, to: client) }
+        }
+    }
+
+    /// One frame of the app's picture (kinds 202 and 203) to every ready device that takes it: a device behind by
+    /// `sideCap` frames, or new to the picture, gets none until a keyframe, which is asked for. None while the Mac
+    /// reads locked, as the desktop's. `parameterSets` with every keyframe. Thread-safe.
+    func sendSide(parameterSets: Data?, frame: Data, isKeyframe: Bool) {
+        let now = Date().timeIntervalSince1970
+        let sets = parameterSets.map { StreamMessage(kind: .sideParameterSets, timestamp: now, isKeyframe: true, payload: $0).serialized() }
+        let data = StreamMessage(kind: .sideFrame, timestamp: now, isKeyframe: isKeyframe, payload: frame).serialized()
+        queue.async { [self] in
+            if lockGate.withholds(.frame) { return }
+            var wanted = false
+            for client in clients.values where client.takesSide && client.connection.state == .ready && !client.evicted {
+                if client.sideUnsent >= Self.sideCap { client.sideWaitsKeyframe = true }
+                if client.sideWaitsKeyframe {
+                    guard isKeyframe, let sets, client.sideUnsent < Self.sideCap else { wanted = true; Stats.shared.bump("side.drop"); continue }
+                    client.sideWaitsKeyframe = false
+                }
+                if isKeyframe, let sets { sendSideData(sets, to: client) }
+                sendSideData(data, to: client)
+            }
+            if wanted { onSideKeyframeNeeded?() }
+        }
+    }
+
+    /// The app's picture ended: the next one starts each device at a keyframe. Thread-safe.
+    func sideEnded() {
+        queue.async { [self] in for client in clients.values { client.sideWaitsKeyframe = true } }
+    }
+
+    private func sendSideData(_ data: Data, to client: Client) {
+        client.sideUnsent += 1
+        client.pendingBytes += data.count
+        client.connection.send(content: data, completion: .contentProcessed { [weak client] error in
+            guard let client else { return }
+            client.sideUnsent -= 1
+            client.pendingBytes -= data.count
+            client.takenThisSecond += data.count
+            if error == nil { client.lastProgressAt = Date().timeIntervalSince1970 } else { client.sendFailed = true }
+        })
     }
 
     /// The format message of a new epoch (a whole kind 43): kept, and sent to each device before its

@@ -142,6 +142,10 @@ public struct WindowList: Codable {
     /// 2 and goes only to a host that says so.
     public var pencil: Int?
 
+    /// This fork: `SideApp.generation` from a host that shows an app beside the monitor (kinds 200–204, SideApp.swift).
+    /// Nil from every other, to which a device sends neither kind 201 nor 204. Set after the initializer.
+    public var side: Int?
+
     public init(macName: String, windows: [WindowInfo], active: StreamSource, launchID: String? = nil,
                 hostVersion: String? = nil, protocol: Int? = nil, gestures: Int? = nil, clipboard: Int? = nil,
                 pencil: Int? = nil) {

@@ -97,3 +97,87 @@ as square on the trackpad. just square. and show a dot for the pointer position"
 desktop dimension"). `PadMap`, over the upright pad on an iPhone while the picture is zoomed: the pad's edges are the
 whole desktop, a rectangle is the part the zoomed picture shows, a dot is the pointer (the feed's anchor, read 30 times
 a second). It takes no touch and the pad moves the pointer as ever. Compiled; not yet tried on the phone.
+
+## An app on the iPhone beside the monitor
+
+Yoonseok, 2026-12-15: with the desktop on an external display, "show the app list on top as original, and clicked app
+appears on the trackpad area of the iphone"; an app shown both on the monitor and the phone has no value, so: "create
+another virtual display of the size of the trackpad, and move the app to this display in full and show this display on
+the trackpad area". Input the low-overhead way (the mouse); an app that will not shrink is scaled to fit. Then: the app
+takes the whole iPhone, the top bar hidden, and a swipe from left to right along the top brings the list and Settings in.
+
+How it is made:
+- The wire (`Sources/StreamProtocol/SideApp.swift`): kinds 200–204 (the list, the pick, the picture's parameter sets
+  and frames, its keyframe request), only between a host whose list says `side` 1 and a device whose hello says so;
+  `Hello.side`, `WindowList.side`. 200–204, not 51–59, to stay clear of upstream's next numbers.
+- The Mac (the extension at the end of `StreamCoordinator.swift`): the picked app's largest window goes onto the stage's
+  display (`VirtualStage.prepare`, as before this fork streamed the Desktop alone), sized to the device's room; a second
+  `WindowCapture` and `HEVCEncoder` (60 fps, 6 Mbps, the pointer drawn in) send it through `StreamServer.sendSide`,
+  which drops frames for a device six behind and asks for a keyframe. It goes home when the device picks none, leaves,
+  the window closes, the display is lost or anything but the Desktop streams.
+- The pointer (`InputInjector.sideWindow`, `SideApp.through`): a mouse's travel off the middle of the desktop's bottom
+  edge, as wide as the window, lands at the window's top; up off the window's top comes back. No display is arranged:
+  the way through is by rule, wherever macOS put Sill's display.
+- The iPhone (`iOSClient/SideApps.swift`, `StreamScreen.landscape`, StreamClient's `sideView`): the top bar's old Apps
+  slot lists the Mac's running apps while the picture is on an external display; a tap shows one, a tap on the shown
+  one sends it home. Shown, the app's picture takes the screen and the bar is away; the desktop's input view stays
+  under it, unseen, for the hardware keyboard.
+
+Not done: touch on the app's picture (the mouse only); the app's menu bar (on Sill's display above the window, outside
+the picture); a locked Mac while an app is shown (its frames are withheld, the window stays). Compiled on both sides;
+not yet tried on the devices, and the encoder's load next to a 4K desktop is not measured.
+
+First try on the phone (Yoonseok, 2026-12-15): the app shows; the swipe along the top did not bring the bar in, so the
+swipe is taken anywhere on the app's picture now (why the 64 pt strip took none is not found). And the bar's touch-mode
+button, while an app is shown, sends it home and the trackpad is back ("let's use the trackpad control").
+
+Second try (Yoonseok, 2026-12-15): the swipe works by UIKit's recognizers (`SideSwipeCatcher`), but not from the very
+left, so the catcher runs to the screen's edges now. And no key reached the Mac while an app was shown (the Mac's log:
+0 `in.key` in each minute one was shown, hundreds once it went home): the desktop's layout under the app was closed to
+touches with `allowsHitTesting(false)`, and its input view gave the hardware keyboard up. It is left as it is now,
+covered by the app's picture and the catcher.
+
+**Sideways without a monitor: the bar hidden by default** (Yoonseok, 2026-12-15: "the default is the title bar is hidden
+when it shows the desktop when no monitor is connected"). An iPhone on its side with the picture on its own screen goes
+into full screen by itself (`AutoHide`, `StreamScreen.body`'s task): a second after the controls show, five after the
+person's swipe in from the left edge brought them back (full screen's own reveal, docs/full-screen-plan.md). Never with
+the keyboard up, Settings open, or anything `FullScreenPolicy.mustShow` names. Compiled; not yet tried on the phone.
+
+**Sideways without a monitor, redone** (Yoonseok, 2026-12-15: "the original code has left-right gesture as well for no
+monitor mode. remove that. and for no monitor mode, it doesn't have to resize the window. just keep it as the monitored
+case. and I want the active app list as well shown, selecting one shows that app only. I guess we need the desktop icon
+only for this situation since trackpad/touch may need to work"). On an iPhone on its side with the picture on its own
+screen (`soloLandscape`):
+- The controls stay hidden (the hide comes at once). Full screen's own reveal (the preview that follows the finger, the
+  controls back and the picture resized) is out here: the swipe in from the left edge, a shake or the pointer at the
+  edge brings the bar in over the picture (`showChrome`, `sideBarIn`), which stays as it is; the bar goes after five
+  seconds, at a swipe back along it or at a pick.
+- The bar lists the Mac's running apps with a Desktop item first. A pick shows that app alone in the desktop's place
+  (`SideApp.Pick.only`): the Mac lands the device's touches, trackpad and mouse on the app's window
+  (`currentSourceRect`, `pointerGeometry`) and brings the app forward for the keyboard; Desktop sends it home. The
+  touch-mode button keeps its own work here.
+Not done: the desktop's stream keeps running unseen under the app (its encoder and bandwidth are still spent); the
+picture's zoom is reset at a pick and a pinch on the app's picture zooms nothing. Compiled; not yet tried on the phone.
+
+**Buttons in the side margins** (Yoonseok, 2026-12-15: "some area not used around the curved edges on both side. I would
+like to have the keyboard icon and the trackpad/touch icon statically appear here on landscape mode"). `MarginButtons`
+(StreamScreen.swift): on an iPhone on its side, the touch mode in the left safe-area margin and Keyboard in the right, at
+four fifths of the height (below the sensor housing's middle), always there, with or without a monitor and whatever the
+bar does. Compiled; not yet tried on the phone.
+
+Then (Yoonseok, 2026-12-15: "remove both from the top bar, and place the touch/trackpad and the keyboard on the right
+strip from the top"): both in the right margin, at 50 and 100 pt from the top; the top bar leaves its own two out while
+the margin has them (`MarginButtons.shown`).
+
+**The zoom stays through a touch-mode change** (Yoonseok, 2026-12-15). Upstream reset the picture's zoom whenever the
+touch mode changed (#178: no pinch in Trackpad mode could undo it); that reset is out. In Trackpad mode the picture
+stays zoomed; Touch mode's pinch zooms it out.
+
+**The zoomed picture follows the pointer** (Yoonseok, 2026-12-15: "while zoomed, move the screen if the mouse/pointer
+move out"). On an iPhone on its side with the picture on its own screen, zoomed: the picture moves to keep the Mac's
+pointer 44 pt inside the pane (`followTrackpadPointer`), read from the pointer feed thirty times a second
+(`landscape`'s task), in Trackpad mode or with a mouse. Compiled; not yet tried on the phone.
+
+Turned upright from this mode the controls stayed hidden (Yoonseok, 2026-12-15: "switching from landscape to portrait
+doesn't set things up, showing only the desktop view"): the hide the mode made by itself (`autoHidden`) is undone when
+the mode ends.

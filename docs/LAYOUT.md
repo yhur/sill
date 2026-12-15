@@ -14,6 +14,10 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   segments; `Tests/checks/audio-packetizer`) and `AudioPlayout` (the device's timing of the Mac's sound; pure,
   `Tests/checks/audio-playout`); SillHostCore depends on it and the iOS project links its product (pbxproj
   AA05, DA01).
+- `Sources/StreamProtocol/SideApp.swift` — this fork's app beside the monitor: kinds 200–204's types (the Mac's running
+  apps, a device's pick), the generation both sides announce, and the pointer's way between the desktop and the app's
+  window (`through`). The Mac's part is the extension at the end of `StreamCoordinator.swift`, the iPhone's
+  `iOSClient/SideApps.swift` (the app row in the top bar and the second picture).
 - `Sources/StreamProtocol/StreamMessage.swift` — 14-byte header + payload framing,
   message kinds in both directions, HEVC parameter set encoding. Shared by both
   sides. Change it in one place. `Switcher.swift` — the catalog types

@@ -140,6 +140,16 @@ package final class StreamCoordinator {
     /// Set by the signal handler: a select in flight when Ctrl-C lands must not stage anything new.
     private var shuttingDown = false
     private var stageLosses = 0
+    // An app beside the monitor (SideApp; the extension at this file's end): its capture and encoder, next to the
+    // desktop's; the app shown, its window and the device that picked it; the devices whose hello takes it.
+    private var sideCapture: WindowCapture?
+    private let sideEncoderBox = EncoderBox()
+    private var sideShown: (bundleID: String, window: UInt32, device: ObjectIdentifier, only: Bool)?
+    private var sideSwitching = false
+    private var sideTakers: Set<ObjectIdentifier> = []
+    private var sideIcons: [String: Data] = [:]
+    private var sideListSent: SideApp.List?
+    private var sideNote: String?
     /// The private CGVirtualDisplay API is checked once per run, the first time the mode is on.
     private var apiChecked = false
     /// Why that check failed, if it did: the virtual display then stays off for the whole run.
@@ -801,6 +811,7 @@ package final class StreamCoordinator {
             // re-encoded once the window has been still for 50 ms (HEVCEncoder.requestKeyframe).
             self?.encoderBox.current?.requestKeyframe()
         }
+        server.onSideKeyframeNeeded = { [sideEncoderBox] in sideEncoderBox.current?.requestKeyframe() }
         server.onClientDisconnected = { [weak self] connection, departure in
             Task { @MainActor in
                 guard let self else { return }
@@ -809,6 +820,9 @@ package final class StreamCoordinator {
                 // dropped connection waits 30 s whatever Wait before locking says (2026-12-08).
                 self.privacy.departed(dropped: DarkenPolicy.dropped(departure))
                 self.clientFPS[ObjectIdentifier(connection)] = nil
+                // The app beside the monitor goes home with the device that showed it (SideApp).
+                self.sideTakers.remove(ObjectIdentifier(connection))
+                if self.sideShown?.device == ObjectIdentifier(connection) { await self.sideEnd() }
                 self.fitScales[ObjectIdentifier(connection)] = nil
                 self.settingsArrivals[ObjectIdentifier(connection)] = nil
                 self.settingsIgnoredLineAt[ObjectIdentifier(connection)] = nil
@@ -965,6 +979,13 @@ package final class StreamCoordinator {
         }
         server.onClientHello = { [weak self] connection, hello in
             let id = ObjectIdentifier(connection)
+            if SideApp.takes(hello.side) {
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.sideTakers.insert(id)
+                    self.sendSideList(force: true)
+                }
+            }
             // A device that shows the off-console view (docs/off-console-plan.md): its hello is read after its first
             // window list went out (the plain one: the server knew no better yet), so while the view applies it is
             // sent the view's list now (StreamServer picks it by the hello, as every list from here on).
@@ -1857,6 +1878,12 @@ package final class StreamCoordinator {
             recent.append(now)
             gestureArrivals[id] = recent
             queueGesture(gesture, from: deviceName(connection), id: id)
+        case .sidePick:
+            guard sideTakers.contains(sender), let pick = Wire.decode(SideApp.Pick.self, from: message.payload) else { return }
+            await sidePick(pick, from: sender)
+        case .sideKeyframeRequest:
+            guard sideTakers.contains(sender) else { return }
+            sideEncoderBox.current?.requestKeyframe()
         case .keyframeRequest:
             // A device's picture was interrupted (its display layer failed, or iOS stopped it while
             // Sill was away) and waits for a keyframe, which a still window never sends. The encoder
@@ -2273,6 +2300,8 @@ package final class StreamCoordinator {
     /// what the injector maps the client's fractions onto. Nil when nothing is streaming, so
     /// input that arrives between sources is dropped rather than poked at the wrong window.
     private func currentSourceRect() -> CGRect? {
+        // An app shown alone on the device (SideApp.Pick.only): its window is where the device's input lands.
+        if active == .desktop, let side = sideShown, side.only, let window = stage.captureRectOnScreen { return window }
         switch active {
         case .none:
             return nil
@@ -2328,6 +2357,7 @@ package final class StreamCoordinator {
     private func pointerGeometry() -> PointerWatch.Geometry? {
         // A locked Mac's pointer is never read (LockPolicy): off console it is the console's, another user's.
         guard lockAllowed.pointer else { return nil }
+        if active == .desktop, let side = sideShown, side.only, let window = stage.captureRectOnScreen { return .rect(window) }
         switch active {
         case .none:
             return nil
@@ -2595,6 +2625,8 @@ package final class StreamCoordinator {
         // all, kept through a restart that keeps it (a window picked, a rotation, a resize).
         judgeLinks(source == .none ? nil : LinkJudge.Quality(bitrate: bitrate, fps: fps, captureScale: Double(captureScale)))
         let comeForward = bringForward || cameHome
+        // The app beside the monitor is the Desktop's companion: with anything else, or nothing, it goes home.
+        if sideShown != nil, source != .desktop { await sideEnd() }
 
         if virtualDisplay {
             // The stage follows the selection. A different window sends the staged one home first
@@ -2605,6 +2637,8 @@ package final class StreamCoordinator {
                     await stage.leaveFullScreenIfNeeded()
                     stage.releaseWindow()
                 }
+            } else if sideShown != nil, source == .desktop {
+                // The stage holds the app beside the monitor (SideApp), which stays through the Desktop's restarts.
             } else {
                 // The display goes once the window server shows the window home (StageRelease: as it went in the
                 // same millisecond, macOS moved a window still committing its move to the main display, 2026-11-12).
@@ -4004,6 +4038,7 @@ package final class StreamCoordinator {
             status.update { $0.virtualDisplayProblem = stage.disabledReason }
         }
         if case .window = active { await select(active) }
+        if sideShown != nil { sideNote = "the Mac removed the display"; await sideEnd(); sendSideList(force: true) }
     }
 
     /// Called by HostShutdown on the main queue just before `exit` (or, for the app's Quit, just
@@ -5594,6 +5629,7 @@ package final class StreamCoordinator {
     }
 
     private func windowsChanged(_ infos: [WindowInfo]) async {
+        await sideFollow()
         // The pointer's rectangle follows the catalog: the Desktop's display, a window's bounds.
         defer { pointer.setGeometry(pointerGeometry(), fps: fps) }
         // Locked, with no window streaming: nothing to follow (LockPolicy).
@@ -5805,6 +5841,8 @@ package final class StreamCoordinator {
         list.pinch = Pinch.generation
         // This host posts a mouse's buttons beyond left and right, by number, as the Mac's own (InputInjector), so a device sends them.
         list.buttons = MouseButtons.rawGeneration
+        // This host shows an app beside the monitor (SideApp, kinds 200–204).
+        list.side = SideApp.generation
         // This host repeats a device's held key (KeyRepeat), so a device sends it a hardware keyboard's
         // characters as keys.
         list.keyRepeat = KeyRepeat.generation
@@ -5996,4 +6034,134 @@ extension ClientRoute {
     /// every connected device is away. Here, not beside ClientRoute in StreamServer.swift, which the
     /// pacing harness compiles without the coordinator's files.
     var isAway: Bool { AwayPolicy.isAway(remoteDoor: isRemote, origin: origin) }
+}
+
+// MARK: - An app beside the monitor (SideApp, kinds 200–204)
+
+/// docs/steps/2026-12-15-desktop-iphone.md, "An app on the iPhone beside the monitor": while the Desktop streams, a device
+/// picks a running app; its largest window goes onto the stage's display (VirtualStage, as a staged window did before
+/// this fork streamed the Desktop alone), sized to the device's room, and a second capture and encoder send its picture
+/// (StreamServer.sendSide). The Mac's pointer reaches it off the desktop's bottom edge (InputInjector.sideWindow).
+extension StreamCoordinator {
+    /// 60 a second at 6 Mbps: a sixth of a 4K desktop's pixels or less.
+    private static let sideFPS = 60
+    private static let sideBitrate = 6_000_000
+
+    /// The running apps with a window the catalog lists, by name; Sill itself never.
+    private func sideApps() -> [SideApp.App] {
+        var seen = Set<String>()
+        var apps: [SideApp.App] = []
+        let own = Bundle.main.bundleIdentifier
+        for w in catalog.windows {
+            guard let app = w.owningApplication, !app.bundleIdentifier.isEmpty, app.bundleIdentifier != own,
+                  w.frame.width >= 200, w.frame.height >= 120, seen.insert(app.bundleIdentifier).inserted else { continue }
+            apps.append(SideApp.App(bundleID: app.bundleIdentifier, name: SafeText.label(app.applicationName), icon: sideIcon(app)))
+        }
+        return apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The app's icon as a 64 px PNG, made once.
+    private func sideIcon(_ app: SCRunningApplication) -> Data? {
+        if let made = sideIcons[app.bundleIdentifier] { return made.isEmpty ? nil : made }
+        var png = Data()
+        if let icon = NSRunningApplication(processIdentifier: app.processID)?.icon,
+           let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4,
+                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            icon.draw(in: NSRect(x: 0, y: 0, width: 64, height: 64))
+            NSGraphicsContext.restoreGraphicsState()
+            png = rep.representation(using: .png, properties: [:]) ?? Data()
+        }
+        sideIcons[app.bundleIdentifier] = png
+        return png.isEmpty ? nil : png
+    }
+
+    /// The list (kind 200) to the devices that take it, when it changed or `force`.
+    private func sendSideList(force: Bool = false) {
+        guard !sideTakers.isEmpty else { return }
+        var apps = sideApps()
+        // The shown app's window is on Sill's own display, which the catalog may not list: it stays in the list.
+        if let shown = sideShown, !apps.contains(where: { $0.bundleID == shown.bundleID }),
+           let was = sideListSent?.apps.first(where: { $0.bundleID == shown.bundleID }) { apps.append(was) }
+        let list = SideApp.List(apps: apps, shown: sideShown?.bundleID, note: sideNote)
+        guard force || list != sideListSent else { return }
+        sideListSent = list
+        guard let payload = try? JSONEncoder().encode(list) else { return }
+        server.sendSide(StreamMessage(kind: .sideApps, timestamp: Date().timeIntervalSince1970, isKeyframe: false, payload: payload))
+    }
+
+    /// A device's pick (kind 201).
+    private func sidePick(_ pick: SideApp.Pick, from device: ObjectIdentifier) async {
+        guard !sideSwitching else { return }
+        sideSwitching = true
+        defer { sideSwitching = false; sendSideList(force: true) }
+        sideNote = nil
+        guard let id = pick.bundleID, let room = SideApp.room(pick) else { await sideEnd(); return }
+        guard active == .desktop, !lockReading.locked, !shuttingDown else { sideNote = "the Desktop is not streaming"; return }
+        let windows = catalog.windows.filter { $0.owningApplication?.bundleIdentifier == id }
+        guard let w = windows.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
+            sideNote = "no window of that app"
+            return
+        }
+        sideStopPicture()
+        do {
+            let wanted = CGSize(width: room.width, height: room.height)
+            let prepared = try await stage.prepare(window: w, wanted: wanted, envelope: wanted, captureScale: 2, refreshHz: Self.sideFPS)
+            let size = prepared.outputSize ?? prepared.sourceRect.size
+            let width = max(evenPixels(size.width * 2), 64), height = max(evenPixels(size.height * 2), 64)
+            let enc = try HEVCEncoder(width: width, height: height, fps: Self.sideFPS, bitrate: Self.sideBitrate,
+                                      prioritizeSpeed: prioritizeSpeed, software: useSoftwareEncoder)
+            let server = self.server
+            enc.onEncoded = { data, isKey, ps in server.sendSide(parameterSets: ps?.encoded(), frame: data, isKeyframe: isKey) }
+            let cap = WindowCapture()
+            cap.onFrame = { pb, pts in enc.encode(pb, pts: pts) }
+            try await cap.start(filter: prepared.filter, width: width, height: height, fps: Self.sideFPS, showsCursor: true,
+                                sourceRect: prepared.sourceRect)
+            sideCapture = cap
+            sideEncoderBox.current = enc
+            let only = pick.only == true
+            sideShown = (id, w.windowID, device, only)
+            // Beside the desktop the mouse walks onto the window; alone, every input lands on it (`currentSourceRect`),
+            // and the app comes forward so the keyboard types into it.
+            injector.sideWindow = only ? nil : stage.captureRectOnScreen
+            if only, let pid = w.owningApplication?.processID { NSRunningApplication(processIdentifier: pid)?.activate() }
+            pointer.setGeometry(pointerGeometry(), fps: fps)
+            print("App beside the monitor: \(prepared.describe), \(width)×\(height) px at \(Self.sideFPS) fps for \(deviceName(id: device)).")
+        } catch {
+            print("App beside the monitor: \(w.owningApplication?.applicationName ?? id) could not be shown: \(error).")
+            sideNote = (error as? VirtualStage.Failure)?.summary ?? "\(error)"
+            await sideEnd(force: true)
+        }
+    }
+
+    /// The capture and the encoder stop; the window stays where it is.
+    private func sideStopPicture() {
+        if let cap = sideCapture { Task { await cap.stop() } }
+        sideCapture = nil
+        sideEncoderBox.current = nil
+        server.sideEnded()
+    }
+
+    /// The shown app goes home and Sill's display goes.
+    private func sideEnd(force: Bool = false) async {
+        let was = sideShown
+        sideStopPicture()
+        sideShown = nil
+        injector.sideWindow = nil
+        pointer.setGeometry(pointerGeometry(), fps: fps)
+        guard was != nil || force else { return }
+        await stage.leaveFullScreenIfNeeded()
+        await stage.releaseHome()
+        if let was { print("App beside the monitor: \(was.bundleID) went home.") }
+    }
+
+    /// At each change of the Mac's windows: a shown app whose window closed goes; the list follows.
+    private func sideFollow() async {
+        if let shown = sideShown {
+            if WindowSizer.liveBounds(of: shown.window) == nil { await sideEnd() }
+            else if !shown.only { injector.sideWindow = stage.captureRectOnScreen }
+        }
+        sendSideList()
+    }
 }

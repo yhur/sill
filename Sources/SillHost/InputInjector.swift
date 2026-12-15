@@ -153,13 +153,21 @@ final class InputInjector {
     /// The mouse's travel: the Mac's pointer moves by it from where it is, sped up as RawMouse.travel says, held to the
     /// streamed rectangle (the main display's with none), a drag while a button is down (`pointer`), its travel in the
     /// event's delta fields as a mouse's own carries it.
+    /// The window of the app beside the monitor, in the Mac's global points, while one is shown (SideApp; the
+    /// coordinator's `sideBegin`); nil otherwise.
+    var sideWindow: CGRect?
+
     private func rawMove(dx: Double, dy: Double, in rect: CGRect) {
         let gain = UserDefaults.standard.object(forKey: "rawMouseGain") as? Double ?? RawMouse.defaultGain
         let step = RawMouse.travel(dx: dx, dy: dy, gain: gain)
         guard step != .zero else { return }
         let now = pointerNow()
         let bounds = rect.isNull ? CGDisplayBounds(CGMainDisplayID()) : rect
-        let to = RawMouse.held(CGPoint(x: now.x + step.dx, y: now.y + step.dy), to: bounds)
+        var to = RawMouse.held(CGPoint(x: now.x + step.dx, y: now.y + step.dy), to: bounds)
+        // An app beside the monitor (SideApp): the pointer goes onto its window off the desktop's bottom edge, and back.
+        if let window = sideWindow, !rect.isNull {
+            to = SideApp.through(now: now, to: CGPoint(x: now.x + step.dx, y: now.y + step.dy), desktop: bounds, window: window)
+        }
         pointer(.move, at: to, delta: CGVector(dx: to.x - now.x, dy: to.y - now.y))
     }
 

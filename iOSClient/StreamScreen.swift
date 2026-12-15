@@ -340,6 +340,16 @@ struct StreamScreen: View {
     /// While the picture is on an external display (ExternalPicture), the picture's place here is a trackpad whatever
     /// Touch Mode says: the device is the display's controller, and a finger on the outline has no picture under it.
     @ObservedObject private var external = ExternalPicture.shared
+    /// An app beside the monitor (SideApp): the room it gets, this screen less its safe area, and whether the bar
+    /// has been swiped in over it.
+    @State private var sideRoom: CGSize = .zero
+    @State private var sideBarIn = false
+    /// This iPhone on its side with the picture on its own screen (`body` sets it): the controls stay hidden, and what
+    /// would bring them back brings the bar in over the picture instead (`showChrome`).
+    @State private var soloLandscape = false
+    /// The controls are hidden because this iPhone is on its side (`AutoHide`), not by Settings' Full Screen.
+    @State private var autoHidden = false
+    @Environment(\.displayScale) private var screenScale
     private var touchMode: TouchMode { external.active ? .trackpad : TouchMode.stored(touchModeRaw) }
     /// Larger Picture as it was in effect when the Settings panel opened (`largerPictureNow`), which
     /// the arrangement keeps until the panel closes; nil while it is closed. The panel hangs under row
@@ -354,6 +364,9 @@ struct StreamScreen: View {
     // a new session's screen (a launch, a reconnect) starts with everything shown, and nothing is stored.
     /// How much of the interface shows.
     @State private var chrome: ChromeLevel = .shown
+    /// An iPhone on its side with the picture on its own screen hides the controls by itself (`autoHide`): how long
+    /// after they show, a moment at first and when they came back by themselves, longer after the person's swipe.
+    @State private var autoHideDelay = 0.05
     /// The swipe in from the left bezel while it drags: how far the interface has come in (0…1), drawn over
     /// the hidden picture (`revealPreview`); nil otherwise.
     @State private var reveal: CGFloat? = nil
@@ -544,6 +557,31 @@ struct StreamScreen: View {
                 }
             }
             .coordinateSpace(.named(ScreenSpace.name))
+            // This fork (Yoonseok, 2026-12-15: "the default is the title bar is hidden when it shows the desktop when no
+            // monitor is connected"): an iPhone on its side, its picture on its own screen, is full screen by itself.
+            // The swipe in from the left edge brings the controls back (full screen's own), and they go again a few
+            // seconds later; never with the keyboard up, Settings open or anything full screen itself waits for.
+            .task(id: AutoHide(wanted: layout == .landscape && DuoLayout.phoneArrangement && !external.active,
+                               shown: chrome == .shown, allowed: FullScreenPolicy.hideAllowed(fullScreenSituation),
+                               keyboard: keyboardShown)) {
+                guard layout == .landscape, DuoLayout.phoneArrangement, !external.active, chrome == .shown, !keyboardShown,
+                      FullScreenPolicy.hideAllowed(fullScreenSituation) else { return }
+                try? await Task.sleep(for: .seconds(autoHideDelay))
+                guard !Task.isCancelled else { return }
+                hideChrome(by: "an iPhone on its side")
+                if chrome != .shown { autoHidden = true }
+                autoHideDelay = 0.05
+            }
+            .onChange(of: layout == .landscape && DuoLayout.phoneArrangement && !external.active, initial: true) { _, solo in
+                soloLandscape = solo
+                if !solo {
+                    sideBarIn = false
+                    // Turned upright, or a display joined: the controls this mode hid by itself come back (the upright
+                    // layout showed the picture alone, 2026-12-15).
+                    if autoHidden, chrome != .shown { showChrome(by: "an iPhone no longer on its side", person: false) }
+                    autoHidden = false
+                }
+            }
             .onPreferenceChange(StreamPanelKey.self) { streamPanel = $0 }
             .onPreferenceChange(KeyboardToggleFrameKey.self) { keyboardToggleFrame = $0 }
             .onChange(of: hiddenRoom.size, initial: true) { _, size in hiddenRoomSize = size }
@@ -598,8 +636,9 @@ struct StreamScreen: View {
             runLaunchArguments()
             #endif
         }
-        // Trackpad mode lies over the picture, so no pinch could undo a zoom made before it (#178).
-        .onChange(of: touchModeRaw) { _, _ in zoom.reset() }
+        // Trackpad mode lies over the picture, so no pinch could undo a zoom made before it (#178): upstream reset the
+        // zoom at each change. This fork keeps it (Yoonseok, 2026-12-15: "if I switch to trackpad, the zoom is reset. I
+        // want the zoom to stay"): zoom in Touch, work the zoomed part in Trackpad, and back in Touch to zoom out.
         .onChange(of: client.active) { _, source in
             // Another source, whoever picked it: the whole picture again (a new frame size of the same
             // source keeps the zoom where it is on the pane).
@@ -1164,6 +1203,9 @@ struct StreamScreen: View {
 
     // MARK: Full screen
 
+    /// What an iPhone's hiding of its controls by itself waits on (`body`'s task): any change starts the wait again.
+    private struct AutoHide: Equatable { let wanted, shown, allowed, keyboard: Bool }
+
     /// The interface is hidden (docs/full-screen-plan.md): the picture alone, in the screen's room.
     private var chromeHidden: Bool { chrome == .hidden }
 
@@ -1289,6 +1331,14 @@ struct StreamScreen: View {
     /// harness, or by itself (`person` false: FullScreenPolicy.mustShow).
     private func showChrome(by why: String, person: Bool = true) {
         guard chrome != .shown else { return }
+        // This iPhone on its side (Yoonseok, 2026-12-15: the original swipe out, and no resize): what a person does to
+        // bring the controls back brings the bar in over the picture, which stays as it is.
+        if soloLandscape, person {
+            reveal = nil
+            withAnimation(.easeOut(duration: 0.2)) { sideBarIn = true }
+            return
+        }
+        autoHideDelay = person ? 5 : 0.05
         hintFade?.cancel()
         hintFade = nil
         withAnimation(chromeMotion) {
@@ -1349,6 +1399,12 @@ struct StreamScreen: View {
     /// finishes or springs back (EdgeReveal).
     private func revealMoved(_ state: UIGestureRecognizer.State, travel: CGFloat, speed: CGFloat, width: CGFloat) {
         guard chrome != .shown else { return }
+        // This iPhone on its side: no preview of the interface coming in and no picture resized; a swipe that goes
+        // far enough brings the bar in over the picture (`showChrome`).
+        if soloLandscape {
+            if state == .ended, travel > 40 { showChrome(by: "the swipe in from the left edge") }
+            return
+        }
         switch state {
         case .began, .changed:
             reveal = CGFloat(EdgeReveal.progress(translation: Double(travel), width: Double(width)))
@@ -1465,20 +1521,114 @@ struct StreamScreen: View {
         // The book pose (docs/iphone-duo-plan.md, (a)): nothing on the fold's band; elsewhere as before.
         // The buttons sit at the bar's trailing end, past the fold's band, so only the bar's numbers are used.
         let (bar, _) = plain.clearing(fold, width: width)
-        return VStack(spacing: 0) {
-            if !hidden {
-                TopBar(client: client, metrics: bar,
-                       keyboardShown: $keyboardShown,
-                       textScale: $textScale, scaleOpen: $scaleOpen,
-                       settingsOpen: settingsOpen,
-                       // Aa, Keyboard, Desktop, Settings. The Mac's sound has no button: Send Audio and Mute
-                       // are the Settings panel's switches (Noah, 2026-10-27).
-                       toggleKeyboard: { overlay.toggleKeyboard() },
-                       setSettings: { setSettings($0, restoreKeyboard: $1) })
-                    .transition(chromeTransition)
+        // An app beside the monitor (SideApp): with the desktop on an external display, the bar lists the Mac's apps.
+        // This iPhone on its side without one ("solo"): the bar is away and comes in over the picture, which never
+        // resizes for it; the list has a Desktop item, and a picked app shows alone in the desktop's place.
+        let solo = soloLandscape && !preview
+        let sideOffered = (external.active || solo) && client.hostSide && !preview
+        let sideSpace = solo ? room.size : sideRoom
+        let topBar = TopBar(client: client, metrics: bar,
+                            keyboardShown: $keyboardShown,
+                            textScale: $textScale, scaleOpen: $scaleOpen,
+                            settingsOpen: settingsOpen,
+                            // Aa, Keyboard, Desktop, Settings. The Mac's sound has no button: Send Audio and Mute
+                            // are the Settings panel's switches (Noah, 2026-10-27).
+                            toggleKeyboard: { overlay.toggleKeyboard() },
+                            setSettings: { setSettings($0, restoreKeyboard: $1) },
+                            pickSide: sideOffered ? { id in
+                                if solo { zoom.reset() }
+                                client.pickSide(id, room: sideSpace, only: solo)
+                                withAnimation(.easeOut(duration: 0.2)) { sideBarIn = false }
+                            } : nil,
+                            sideDesktop: solo)
+        let sideOn = sideOffered && !solo && client.sideShown != nil
+        return ZStack(alignment: .top) {
+            // The desktop's side stays under the app, covered by it and as it was: its input view keeps the hardware
+            // keyboard. Not hidden or closed to touches by SwiftUI: with `allowsHitTesting(false)` the input view gave
+            // the keyboard up, and no key reached the Mac while an app was shown (the Mac's log, 2026-12-15: 0 keys in
+            // each minute an app was shown). The catcher below, drawn after it, takes every touch instead.
+            VStack(spacing: 0) {
+                if !hidden, !sideOn { topBar.transition(chromeTransition) }
+                contentArea(screen: screen, hidden: hidden, room: room, preview: preview)
             }
-            contentArea(screen: screen, hidden: hidden, room: room, preview: preview)
+            // Solo: the bar over the picture, in from the left at the swipe from the left edge (`showChrome`), away
+            // again five seconds later, at a swipe back along it or at a pick.
+            if solo, hidden, sideBarIn {
+                topBar
+                    .padding(.leading, room.minX)
+                    .padding(.trailing, max(0, screen.width - room.maxX))
+                    .background(Palette.bar)
+                    .gesture(DragGesture(minimumDistance: 20).onEnded { drag in
+                        if drag.translation.width < -50 { withAnimation(.easeOut(duration: 0.2)) { sideBarIn = false } }
+                    })
+                    .transition(.move(edge: .leading))
+                    .task(id: settingsOpen || keyboardShown) {
+                        guard !settingsOpen, !keyboardShown else { return }
+                        try? await Task.sleep(for: .seconds(5))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.2)) { sideBarIn = false }
+                    }
+            }
+            if sideOn {
+                // The app takes the whole screen, the bar away; a swipe from left to right along the top brings the
+                // bar in over it (Yoonseok, 2026-12-15), a tap on the picture or a swipe back sends it away.
+                Color.black.ignoresSafeArea()
+                SidePicture(client: client)
+                if client.sideVideoSize == .zero {
+                    Text("Moving the app here…").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.barLabel)
+                        .frame(maxHeight: .infinity)
+                }
+                // UIKit's own recognizers over the picture (SideSwipeCatcher): SwiftUI's gestures took no swipe here on
+                // the phone, twice (2026-12-15), as an overlay over the stream's UIKit input view takes no tap.
+                SideSwipeCatcher(right: { withAnimation(.easeOut(duration: 0.2)) { sideBarIn = true } },
+                                 left: { withAnimation(.easeOut(duration: 0.2)) { sideBarIn = false } },
+                                 tap: { if sideBarIn { withAnimation(.easeOut(duration: 0.2)) { sideBarIn = false } } })
+                    // To the screen's edges: a swipe that starts at the very left counts too.
+                    .ignoresSafeArea()
+                if sideBarIn {
+                    topBar.transition(.move(edge: .leading))
+                }
+            }
         }
+        // This iPhone on its side, its picture zoomed (Yoonseok, 2026-12-15: "while zoomed, move the screen if the
+        // mouse/pointer move out"): the picture follows the Mac's pointer near the pane's edges (StreamZoom's
+        // `followTrackpadPointer`, as Follow the Pointer does upright), looked at thirty times a second. In Trackpad mode
+        // or with a mouse; in Touch mode with none the picture stays where two fingers put it.
+        .task(id: solo) {
+            guard solo else { return }
+            var last: CGPoint?
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(33))
+                guard zoom.zoom.isZoomed, client.sideShown == nil, touchMode == .trackpad || RawMouse.shared.active,
+                      let at = client.pointerFeedState.anchor else { last = nil; continue }
+                if at != last {
+                    last = at
+                    zoom.followTrackpadPointer(at, videoSize: client.videoSize, screenScale: screenScale)
+                }
+            }
+        }
+        // An iPhone on its side: Trackpad/Touch and Keyboard always at hand, in the screen's unused margins beside the
+        // picture (MarginButtons). Drawn last, over the catcher and the bar.
+        .overlay {
+            if DuoLayout.phoneArrangement, !preview {
+                MarginButtons(keyboardShown: keyboardShown,
+                              toggleKeyboard: { setSettings(false, restoreKeyboard: false); overlay.toggleKeyboard() },
+                              sendHome: sideOn ? { client.pickSide(nil, room: sideSpace) } : nil)
+            }
+        }
+        .onChange(of: sideOn) { _, on in if !on { sideBarIn = false } }
+        // A display joined or left: an app shown the other way goes home.
+        .onChange(of: external.active) { _, _ in
+            sideBarIn = false
+            if client.sideShown != nil { client.pickSide(nil, room: sideSpace) }
+        }
+        // Turned upright (this layout goes): the app goes home.
+        .onDisappear { if client.sideShown != nil { client.pickSide(nil, room: sideRoom) } }
+        // The display went, or this Mac shows none: the app goes home.
+        .onChange(of: sideOffered) { _, offered in
+            if !offered, client.sideShown != nil { client.pickSide(nil, room: sideRoom) }
+        }
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { sideRoom = $0 })
     }
 
     /// `largerKeyboard`: Larger Picture's keyboard on a phone (see `body`), nil otherwise. `hidden`, `room`,
@@ -1522,15 +1672,19 @@ struct StreamScreen: View {
         // A layout on its side has no key row, so nothing typed or clicked in it carries what the portrait
         // row latched or locked (ModifierLock.carried, #268).
         let keys = ModifierLock.keyRowOnScreen(upright: false, controlsHidden: hidden, rowDisplaced: false)
+        let sideAlone = !external.active && client.sideShown != nil
         return ZStack(alignment: .topLeading) {
             Color.black
 
             ZStack {
                 // Scaled and moved by the picture's zoom, inside the clip below.
                 ZoomedStreamView(client: client, zoom: zoom, videoSize: client.videoSize)
+                // An app alone in the desktop's place (SideApp, no external display): its picture over the desktop's,
+                // and the input view's frame is its frame, so touches, the trackpad and the mouse land on its window.
+                if sideAlone { Color.black; SidePicture(client: client) }
                 // Same frame as the video, so a touch maps straight onto the streamed frame (through the
                 // zoom, StreamZoom.unzoomedPoint).
-                InputOverlay(videoSize: client.videoSize,
+                InputOverlay(videoSize: sideAlone && client.sideVideoSize != .zero ? client.sideVideoSize : client.videoSize,
                              send: { client.sendInput($0) },
                              setOwnPointer: { client.setOwnPointer($0, from: $1) },
                              proxy: overlay,
@@ -1733,6 +1887,62 @@ struct BarMetrics {
                                     showsTextSize: true)
 }
 
+/// An iPhone on its side (Yoonseok, 2026-12-15: "some area not used around the curved edges on both side. I would like to
+/// have the keyboard icon and the trackpad/touch icon statically appear here"): the touch mode in the left margin and the
+/// keyboard in the right, the strips beside the picture that the sensor housing and the corners keep clear, below the
+/// housing's middle. Whatever the bar does, they stay. `sendHome`: with an app beside the monitor shown, the touch-mode
+/// button sends it home (as the bar's does).
+private struct MarginButtons: View {
+    let keyboardShown: Bool
+    let toggleKeyboard: () -> Void
+    let sendHome: (() -> Void)?
+    @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
+
+    /// The narrowest right margin that holds them.
+    static let least: CGFloat = 36
+    /// Whether they show now: an iPhone whose window has that margin on its right (on its side, by the housing or the
+    /// corners). The top bar then leaves its own two out.
+    static var shown: Bool {
+        guard DuoLayout.phoneArrangement else { return false }
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return (window?.safeAreaInsets.right ?? 0) >= least
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            // The reader ignores the safe area, so its insets are zero: the window's own.
+            let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            let right = window?.safeAreaInsets.right ?? 0
+            // Both in the right strip, from the top: under the corner's curve and above the sensor housing's middle.
+            if right >= MarginButtons.least {
+                let x = geo.size.width - right / 2 - 2
+                icon(TouchMode.stored(touchModeRaw).barSymbol, lit: false,
+                     label: "Touch mode: \(TouchMode.stored(touchModeRaw).title). Tap to change.") {
+                    if let sendHome { sendHome() } else { touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue }
+                }
+                .position(x: x, y: 50)
+                icon("keyboard", lit: keyboardShown, label: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
+                     action: toggleKeyboard)
+                    .modifier(KeyboardButtonGate())
+                    .position(x: x, y: 100)
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func icon(_ symbol: String, lit: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(lit ? Palette.accent : Palette.text.opacity(0.75))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
 private struct TopBar: View {
     @ObservedObject var client: StreamClient
     let metrics: BarMetrics
@@ -1744,27 +1954,47 @@ private struct TopBar: View {
     /// Opens or closes the Settings panel; the second argument says whether closing puts the
     /// keyboard back (see `StreamScreen.setSettings`).
     let setSettings: (_ open: Bool, _ restoreKeyboard: Bool) -> Void
+    /// An app beside the monitor (SideApp): shows the app of that bundle id on this iPhone, or sends the shown one
+    /// home with nil. Nil while there is none to pick (no external display, or a Mac that shows none).
+    var pickSide: ((String?) -> Void)? = nil
+    /// The list has a Desktop item, and the touch-mode button keeps its own work (an iPhone on its side with the
+    /// picture on its own screen, where a touch or the trackpad works the shown app).
+    var sideDesktop = false
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
 
     var body: some View {
         HStack(spacing: metrics.gap) {
             // The Apps button, the window thumbnails and the Menus button were here; this fork streams only the
             // Desktop (docs/steps/2026-12-13-desktop-only.md, "Stage 4"), so the buttons keep to the trailing end,
-            // past the book pose's fold.
-            Spacer(minLength: 0)
+            // past the book pose's fold. With the desktop on an external display, the Mac's running apps (SideAppRow).
+            if let pickSide {
+                SideAppRow(client: client, height: metrics.buttonHeight, desktop: sideDesktop, pick: pickSide)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 0)
+            }
 
-            // This fork (Yoonseok, 2026-12-14: "i need to access the touchmode(direct touch / trackpad) often"): the touch
-            // mode, where Aa was; a tap changes it, as the Settings panel's control does (TouchMode.defaultsKey).
-            button(open: false, symbol: TouchMode.stored(touchModeRaw).barSymbol, label: TouchMode.stored(touchModeRaw).barLabel,
-                   accessibilityLabel: "Touch mode: \(TouchMode.stored(touchModeRaw).title). Tap to change.",
-                   action: { touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue })
+            // On an iPhone on its side both are in the right margin instead (MarginButtons; Yoonseok, 2026-12-15).
+            if !MarginButtons.shown {
+                // This fork (Yoonseok, 2026-12-14: "i need to access the touchmode(direct touch / trackpad) often"): the touch
+                // mode, where Aa was; a tap changes it, as the Settings panel's control does (TouchMode.defaultsKey).
+                button(open: false, symbol: TouchMode.stored(touchModeRaw).barSymbol, label: TouchMode.stored(touchModeRaw).barLabel,
+                       accessibilityLabel: "Touch mode: \(TouchMode.stored(touchModeRaw).title). Tap to change.",
+                       action: {
+                           // An app beside the monitor on this iPhone (SideApp): the button sends it home, and the
+                           // trackpad is back (Yoonseok, 2026-12-15).
+                           if let pickSide, !sideDesktop, client.sideShown != nil { pickSide(nil); return }
+                           touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue
+                       })
 
-            // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
+                // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
 
-            button(open: keyboardShown, symbol: "keyboard", label: "Keyboard",
-                   accessibilityLabel: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
-                   action: { setSettings(false, false); toggleKeyboard() })
-                .modifier(KeyboardButtonGate())
+                button(open: keyboardShown, symbol: "keyboard", label: "Keyboard",
+                       accessibilityLabel: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
+                       action: { setSettings(false, false); toggleKeyboard() })
+                    .modifier(KeyboardButtonGate())
+
+            }
 
             // The Desktop button was here; this fork streams only the Virtual Desktop, so there is no stop to step to
             // (docs/steps/2026-12-13-desktop-only.md, "Desktop button removed").
