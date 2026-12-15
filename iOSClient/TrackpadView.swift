@@ -943,7 +943,12 @@ final class TrackpadSurface: UIView, UIGestureRecognizerDelegate {
 
     private var padTakesMouse: Bool { !overPicture || ExternalPicture.shared.onDisplay }
     /// Over the picture on an external display: the window is the desktop, and its presses anywhere are the Mac's.
-    fileprivate var mouseOwnsWindow: Bool { overPicture && ExternalPicture.shared.onDisplay }
+    /// And wherever the mouse's travel goes to the Mac as it is (`RawMouse.movesOnly`): the Mac's pointer is moved by
+    /// that travel alone, so where iOS's own pointer is on the phone says nothing, and a press is the Mac's wherever it
+    /// lands. Upright the pad is only the window's lower part, and a press with iOS's pointer over the picture, the
+    /// buttons or the keyboard clicked nothing on the Mac (Yoonseok, 2026-12-16: "the mouse clicks are not working when
+    /// the phone is in portrait position", "regardless with/without monitor").
+    fileprivate var mouseOwnsWindow: Bool { RawMouse.shared.movesOnly || (overPicture && ExternalPicture.shared.onDisplay) }
 
     /// Whether `touch` is a mouse's press: iPadOS's pointer's (`.indirectPointer`), or a finger's landing within 2 pt of
     /// the mouse's pointer (AssistiveTouch's). Decided as it lands, and remembered to its end.

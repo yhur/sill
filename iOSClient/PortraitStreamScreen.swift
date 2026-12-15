@@ -575,6 +575,11 @@ struct PortraitStreamScreen: View {
                       accessibilityLabel: "Tab",
                       action: { KeyChord.press(HIDKey.tab, with: []).forEach { client.sendFromKeyRow($0) } })
 
+            // Escape beside it, the same way (Yoonseok, 2026-12-16: "add Esc key besides the TAB on the portrait mode").
+            barButton(open: false, symbol: "escape", label: "Esc", width: width,
+                      accessibilityLabel: "Escape",
+                      action: { KeyChord.press(HIDKey.escape, with: []).forEach { client.sendFromKeyRow($0) } })
+
             Spacer(minLength: 0)
 
             // Its icon as the others', its button narrower (Yoonseok, 2026-12-15: "keep the settings button icon size

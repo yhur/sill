@@ -496,3 +496,12 @@ sees a gap and starts a new segment; a device's engine stops by itself after 10 
 the defaults sends silence as before. Its cases are in the audio-packetizer check (112 checks). In the log with a
 device, 08:27: of 60 s, 51 with `aud.quiet` and no `aud.sent`, 8 with sound (he played some). Not measured: the phone
 after it (the recording was stopped), and whether a sound's start is whole to the ear.
+
+Upright's icon row: Escape after Tab ("add Esc key besides the TAB on the portrait mode", 2026-12-16), a tap its down
+and up as Tab's.
+
+"the mouse clicks are not working when the phone is in portrait position", with or without a monitor (2026-12-16). In
+the code: a mouse's press was the Mac's anywhere in the window only with the pad over the picture on an external display
+(`mouseOwnsWindow`); upright the pad is the window's lower part, so a press with iOS's pointer anywhere else went to the
+picture (which leaves the mouse alone) or a button. Now the window is the mouse's wherever its travel goes to the Mac as
+it is (RawMouse). Read from the code, not seen on the device before the change. He tried it and Escape: "good".
