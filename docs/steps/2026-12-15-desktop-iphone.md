@@ -467,3 +467,19 @@ work had left behind, none a fault in the code. display-wake counted 38 kinds (4
 them a person at the device). mac-screen looked for the viewport's and the hello's old text (SoloDesktop's line sits
 between now; the hello has more fields after `macScreen`). message-reader sent 200 as its unknown kind, which is the
 apps' list now (250). The three and app-icon pass after; the suite was not run whole again.
+
+**Performance review, 2026-12-15.** Measured first. The Mac's log, 400 one-second samples: frame age 2.2 ms mean, round
+trip 9.5 ms mean; 20 samples with a worst frame over 100 ms (worst 790 ms), not traced. Sill.app sampled for 6 s while
+streaming to the iPhone: 8.8 % of a core, 12 threads, all but a few samples waiting; no hot spot. Read for cost: the
+input mask, the mouse's path on both sides, the mirror's once-a-second black, the pointer's echo, the device's observed
+properties (none written per frame or per move; link statistics once a second). One change: the input mask's event tap
+is enabled only while it masks (it stayed in the path of every event of the Mac's own keyboard and trackpad once made).
+Nothing on the device changed; it was not profiled there.
+Seen in the log with that build, 2026-12-16 07:48: the iPhone connected, left 8 s later, and "This Mac's own keyboard
+and trackpad work again (77 of their events were kept from it)": the tap masks while a device is connected and stops
+at its leaving.
+
+"since some change the phone startred to get warm" (2026-12-16): nothing changed for it. The Mac's log: the frames sent
+to the iPhone no more than on the 13th and 14th (seldom over 60 a second), the sound sent since the 13th. macOS and iOS
+were both updated on the 15th (27.3), which he named as a factor; the phone was not measured (xctrace: "Timed out
+waiting for device to boot"). If it stays warm: the zoom map on the pad redraws 30 times a second while it shows.

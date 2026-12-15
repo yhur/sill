@@ -38,6 +38,11 @@ final class LocalInputMask: @unchecked Sendable {
         if !on { kept = 0 }
         lock.unlock()
         guard on != was else { return }
+        // The tap is in the path of every event only while it masks: off, the Mac's own keyboard and trackpad go
+        // straight to macOS again, with no trip through this process's thread for each event (it stayed on once made,
+        // until the performance review of 2026-12-15).
+        lock.lock(); let made = port; lock.unlock()
+        if let made { CGEvent.tapEnable(tap: made, enable: on) }
         if on, !have { start() }
         print(on ? "This Mac's own keyboard and trackpad are masked while a device is connected (⌃⌘Q, this Mac's password, then Return takes it back)."
                  : "This Mac's own keyboard and trackpad work again (\(said) of their events were kept from it).")
@@ -55,7 +60,8 @@ final class LocalInputMask: @unchecked Sendable {
         let thread = Thread {
             let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, made, 0)
             CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
-            CGEvent.tapEnable(tap: made, enable: true)
+            self.lock.lock(); let on = self.masking; self.lock.unlock()
+            CGEvent.tapEnable(tap: made, enable: on)
             CFRunLoopRun()
         }
         thread.name = "sill.inputmask"
@@ -66,8 +72,8 @@ final class LocalInputMask: @unchecked Sendable {
     /// The tap's thread: whether this event stays out of the Mac.
     fileprivate func keeps(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            lock.lock(); let made = port; lock.unlock()
-            if let made { CGEvent.tapEnable(tap: made, enable: true) }
+            lock.lock(); let made = port; let on = masking; lock.unlock()
+            if let made, on { CGEvent.tapEnable(tap: made, enable: true) }
             return false
         }
         lock.lock(); let on = masking; lock.unlock()
