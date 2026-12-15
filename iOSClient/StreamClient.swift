@@ -2051,14 +2051,8 @@ final class StreamClient: ObservableObject {
     /// wider than tall, with no external display Sill has taken over. Nil off the main thread (UIKit's), or with no window
     /// scene yet: the Mac takes the Virtual Desktop then, and the first viewport says.
     static func macScreenNow() -> Bool? {
-        guard Thread.isMainThread else { return nil }
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .filter { $0.session.role != .windowExternalDisplayNonInteractive }   // the external display's (ExternalPicture)
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return nil }
-        let size = scene.coordinateSpace.bounds.size
-        let external = ExternalPicture.shared.takesPicture
-        return MacScreen.asks(phone: UIDevice.current.userInterfaceIdiom == .phone, onExternalDisplay: external,
-                              width: Double(size.width), height: Double(size.height))
+        // Never the Mac's own screen since 2026-12-15 (SoloDesktop): the Virtual Desktop with or without a display.
+        false
     }
 
     /// The hello, the first thing on every session connection, written straight to `c` before

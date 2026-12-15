@@ -181,3 +181,60 @@ pointer 44 pt inside the pane (`followTrackpadPointer`), read from the pointer f
 Turned upright from this mode the controls stayed hidden (Yoonseok, 2026-12-15: "switching from landscape to portrait
 doesn't set things up, showing only the desktop view"): the hide the mode made by itself (`autoHidden`) is undone when
 the mode ends.
+
+**The Desktop item with a monitor too** (Yoonseok, 2026-12-15: "to make it consistent, let's put the desktop icon on the
+top bar for both with/without monitor attached, freeing the trackpad/touch"). The list's Desktop item is there in both
+modes and sends a shown app home; the touch-mode button only changes the mode (`sendHome` nil, `sideDesktop` true).
+With a monitor the first item is an empty dashed square, "None" (Yoonseok: "just blank dotted square icon seems better
+for the monitored case"): the desktop is on the monitor, and this screen goes back to being its trackpad. The first item
+switches the app off either way.
+
+## Sill's own menu in the picture
+
+Yoonseok, 2026-12-15: clicking Sill's menu bar icon on the Virtual Desktop showed nothing. The menu did open there; the
+Desktop's capture left out the whole Sill app (upstream's rule, so the pairing code never streams), and a status item's
+menu is one of Sill's windows. Now only the pairing windows stay out, by title (`WindowCatalog.ownPrivateWindows`), and
+one that opens or closes mid-stream restarts the Desktop's capture (`onOwnPrivateWindowsChanged`), so its code can show
+for up to the catalog's two seconds before the restart. Yoonseok agreed to the looser safeguard. Not the cause of other
+apps' windows opening on another display, which is macOS's placement.
+
+The first build of it streamed a black picture (Yoonseok, 2026-12-15): Sill's own black curtain over a screen
+(PrivacyCurtain) is one of Sill's windows too, and was in the picture. The curtain (any window of Sill's at
+DarkenPolicy.windowLevel or above) stays out with the pairing windows, and a change of them updates the running
+capture's filter (`WindowCapture.update`) instead of restarting it; until the catalog's next look (two seconds at most)
+a curtain or a pairing window that has just opened is in the picture.
+
+Then (Yoonseok, 2026-12-15: "instead of hiding the QR, can you grey out the paring menu if the connection is remote?"):
+the pairing windows are in the picture like Sill's others; only the black curtain stays out. Pair iPhone or iPad… is
+greyed in the menu, and does nothing from Settings, while the connected device is away from home
+(`HostStatusSnapshot.away`). A pairing window already open when a device connects from away is not closed, and a
+device at home sees the code.
+
+Corrected the same day: away alone was not what he meant (the phone was on the home Wi-Fi, so nothing greyed). "I want
+it to be enabled only when the user is using the actual machine not remote even on the home LAN": pairing is greyed,
+and does nothing from Settings, while any device is connected (`snapshot.devices`), whatever its route.
+
+## No monitor: the Virtual Desktop too
+
+Yoonseok, 2026-12-15: without a monitor the dark MacBook showed the pointer moving; with one it did not. Without one the
+iPhone asked for the Mac's own screen (MacScreen.asks, sideways since 2026-12-13 and upright since this morning), so the
+pointer was on that screen, over the black. "let's use the same for the no monitor case": the iPhone never asks for the
+Mac's own screen now (`macScreenNow` false, `Viewport.macScreen` false) and sends one viewport whichever way it is held
+(`SoloDesktop`, StreamClient+Viewport.swift: 1512 × 982 points at 2×, not an iPhone's screen), so the Mac makes its
+Virtual Desktop at that size, mirrored and blank as with a monitor, and a turn resizes nothing. MacScreen.asks and the
+Mac's MacScreenChoice are as they were, unused by this device. Compiled; not yet tried on the phone.
+
+## The Mac's own keyboard and trackpad masked
+
+Yoonseok, 2026-12-15: "1. the local keyboar/trackpad should be masked so not entered to the mac while some remote
+connection is on. 2. only ctrl-cmd-q or whatever, it allows the user to loggin. if successful, the remote session drops.
+if not successful, no change". Upstream's own answer (A key or click on this Mac locks it) was described to him and is
+not what he wants: a lock locks the one session, the device's too.
+- `LocalInputMask` (new): while a device is connected and the Mac reads unlocked, an active event tap keeps every event
+  Sill did not post from the Mac; ⌃⌘Q, a change of ⌃ and ⌘ alone and the system's keys pass. Off at the lock screen.
+  Upstream's notes warn against an active tap (Accessibility revoked while it is active freezes the Mac's input); taken
+  on his word. `defaults write com.tosshub.sill.mac maskLocalInput -bool false` turns it and the drop off.
+- An unlock at the Mac itself (PrivacyScreen's `unlockedHere(true)`, DarkenPolicy rule 8's own unlock) lets every device
+  go (`StreamServer.dropAll`, `Goodbye.takenBackAtMac`, no reconnect). A device's own unlock changes nothing.
+Compiled; nothing of it tried at the Mac. Another app's synthetic input (Mousesmith's included) is kept out too while a
+device is connected, as it is not Sill's.

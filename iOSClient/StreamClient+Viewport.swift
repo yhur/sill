@@ -30,14 +30,18 @@ extension StreamClient {
         // pane's space before an external display's takes its place, so a turn and the display coming or going carry it.
         let external = ExternalPicture.shared.takesPicture
         let shape = v.room ?? ViewportRoom(width: v.width, height: v.height)
-        let asks = MacScreen.asks(phone: UIDevice.current.userInterfaceIdiom == .phone, onExternalDisplay: external,
-                                  width: shape.width, height: shape.height)
+        // This fork since 2026-12-15 (`SoloDesktop`): an iPhone with no external display asks for the Virtual Desktop too,
+        // at one size whichever way it is held, so the Mac's own screen is never the picture (its pointer showed on the
+        // dark screen) and a turn resizes nothing. MacScreen.asks is no longer what the device says.
+        _ = shape
+        let asks = false
         #if DEBUG
         if macScreenSaid != asks { print(MacScreen.line(asks: asks, onExternalDisplay: external)) }
         #endif
         macScreenSaid = asks
         // While an external display shows the picture, the Mac sizes to the display, not the pane (ExternalPicture).
         v = ExternalPicture.shared.viewport(v, for: self)
+        if !external, UIDevice.current.userInterfaceIdiom == .phone { v = SoloDesktop.viewport(v) }
         v.macScreen = asks
         // The screen the picture is on (2026-11-25): a Mac makes an iPhone's Virtual Desktop pixel for pixel from it.
         if v.screen == nil { v.screen = Self.screenFacts().flatMap { ViewportBounds.screen($0) } }
@@ -169,5 +173,23 @@ private extension StreamClient {
         let state = LocalCursorState()
         objc_setAssociatedObject(self, &localCursorStateKey, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return state
+    }
+}
+
+/// An iPhone's desktop with no external display (Yoonseok, 2026-12-15: "let's use the same for the no monitor case"): the
+/// Mac's Virtual Desktop, as with a display, at one size whichever way the iPhone is held: a MacBook's own 1512 × 982
+/// points at 2×, which the picture shows whole and a pinch zooms. Not an iPhone's screen to the Mac (`phone` false), so it
+/// sizes the Virtual Desktop by these points.
+enum SoloDesktop {
+    static let width = 1512.0, height = 982.0, scale = 2.0
+
+    static func viewport(_ v: Viewport) -> Viewport {
+        var out = v
+        out.width = width
+        out.height = height
+        out.room = ViewportRoom(width: width, height: height)
+        out.screen = ViewportBounds.screen(ViewportScreen(pixelWidth: Int(width * scale), pixelHeight: Int(height * scale),
+                                                          scale: scale, phone: false))
+        return out
     }
 }

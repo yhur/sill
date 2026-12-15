@@ -140,6 +140,13 @@ package final class StreamCoordinator {
     /// Set by the signal handler: a select in flight when Ctrl-C lands must not stage anything new.
     private var shuttingDown = false
     private var stageLosses = 0
+    /// This Mac's own keyboard and trackpad kept from it while a device is connected (LocalInputMask), and the count of
+    /// sessions it goes by.
+    private let inputMask = LocalInputMask()
+    private var inputMaskSessions = 0
+    private func lookAtInputMask() {
+        inputMask.set(blankForReal && LocalInputMask.allowed && inputMaskSessions > 0 && !lockReading.locked && !shuttingDown)
+    }
     // An app beside the monitor (SideApp; the extension at this file's end): its capture and encoder, next to the
     // desktop's; the app shown, its window and the device that picked it; the devices whose hello takes it.
     private var sideCapture: WindowCapture?
@@ -706,7 +713,13 @@ package final class StreamCoordinator {
         // gate's settle, for the darkening alone (the devices' view keeps the settle).
         SessionLock.shared.onUnlocking = { [weak self] in Task { @MainActor in self?.darken.unlockingChanged() } }
         // And each settled unlock, at the Mac or from a device, told to the lock (Not if you unlocked it here meanwhile).
-        darken.onUnlockedHere = { [weak self] here in self?.privacy.unlocked(here: here) }
+        darken.onUnlockedHere = { [weak self] here in
+            self?.privacy.unlocked(here: here)
+            // This fork: an unlock at the Mac itself lets every device go (LocalInputMask's notes).
+            guard let self, here, self.blankForReal, LocalInputMask.allowed, !self.connections.isEmpty else { return }
+            print("Unlocked at this Mac itself: its \(self.connections.count == 1 ? "device is" : "devices are") disconnected.")
+            self.server.dropAll(Goodbye.takenBackAtMac())
+        }
         SessionLock.shared.start(testHost: server.isTestHost)
         // The identity's TXT record (its tag, and `p` on a TLS home door) must be in the first
         // registration: set before `server.start()`.
@@ -878,6 +891,8 @@ package final class StreamCoordinator {
                 // Lock this Mac when the last device leaves: every registered session counts, and only those (a
                 // pairing connection, one the device gate refuses and one an update's hold sends away never are).
                 self.privacy.sessions(count)
+                self.inputMaskSessions = count
+                self.lookAtInputMask()
                 // SessionLock looks once a second while someone watches, and at once as the first comes.
                 SessionLock.shared.devices(count)
                 self.catalog.clientCount = count          // the catalog idles itself at 0
@@ -920,6 +935,15 @@ package final class StreamCoordinator {
         }
         catalog.onWindowsChanged = { [weak self] infos in
             Task { @MainActor in await self?.windowsChanged(infos) }
+        }
+        catalog.onOwnPrivateWindowsChanged = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.active == .desktop, !self.shuttingDown else { return }
+                // The running capture takes another filter, the same display without them: no restart, no blink.
+                guard let d = self.catalog.display, d.displayID == self.desktopStreamDisplay else { return }
+                print("Sill's own windows kept out of the Desktop's picture: \(self.catalog.ownPrivateWindows.count).")
+                await self.capture.update(filter: SCContentFilter(display: d, excludingWindows: self.catalog.ownPrivateWindows))
+            }
         }
         catalog.onDesktopDisplaysChanged = { [weak self] in
             guard let self else { return }
@@ -2123,6 +2147,7 @@ package final class StreamCoordinator {
     private func lockChanged() async {
         // A lock Sill asked for (Lock this Mac when the last device leaves) is confirmed by the reading's change.
         privacy.readingChanged()
+        lookAtInputMask()
         // Darken this Mac's screen: a lock, the device's unlock or the Mac's own (taken back, rule 8).
         darken.readingChanged()
         // Play sound only on the device: a lock keeps this Mac's output muted, an unlock with no device lets it play.
@@ -2970,8 +2995,12 @@ package final class StreamCoordinator {
         }
         guard let d = catalog.display else { return nil }
         let own = catalog.ownApplication ?? resolved      // the newest look's, read with its display
-        let displayFilter = own.map { SCContentFilter(display: d, excludingApplications: [$0], exceptingWindows: []) }
-            ?? SCContentFilter(display: d, excludingWindows: [])
+        // This fork (Yoonseok, 2026-12-15: Sill's menu did not show on the Virtual Desktop): only Sill's black curtain
+        // stays out (WindowCatalog.ownPrivateWindows); its menu, Settings, log and pairing window are in the picture
+        // (pairing is greyed while the device is away). A curtain that rises later is taken out of the running capture
+        // (`onOwnPrivateWindowsChanged`), within the catalog's two seconds.
+        _ = own
+        let displayFilter = SCContentFilter(display: d, excludingWindows: catalog.ownPrivateWindows)
         // At most the display's own scale: ScreenCaptureKit scales a display up to fill a larger
         // buffer (5120×2880 for a 1x 2560×1440 display: four times the pixels to encode).
         let scale = Self.displayScale(of: displayFilter)
@@ -4053,6 +4082,7 @@ package final class StreamCoordinator {
         privacy.quit()       // nothing locks this Mac from here on (a wait under way says so)
         darken.quit()        // and its screen is lit at once
         injector.releaseAll()
+        inputMask.set(false)
         server.goodbyeAll(Goodbye(reason: Goodbye.quit), within: 0.1)
         shuttingDown = true
         lookAtOutputMute()   // this Mac's output back at once

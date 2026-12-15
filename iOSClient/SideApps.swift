@@ -39,6 +39,9 @@ struct SideAppRow: View {
     let height: CGFloat
     /// A Desktop item first, lit while no app is shown: the way back where the touch-mode button keeps its own work.
     var desktop = false
+    /// That item as the desktop, or as an empty dashed square (the desktop is on an external display, and this screen
+    /// goes back to being its trackpad).
+    var homeIsDesktop = true
     let pick: (String?) -> Void
 
     var body: some View {
@@ -48,10 +51,10 @@ struct SideAppRow: View {
                     let shown = client.sideShown == nil
                     Button { pick(nil) } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: "desktopcomputer").font(.system(size: 24))
+                            Image(systemName: homeIsDesktop ? "desktopcomputer" : "square.dashed").font(.system(size: 24))
                                 .foregroundStyle(shown ? Palette.accent : Palette.text)
                                 .frame(width: 34, height: 34)
-                            Text("Desktop").font(.system(size: 10, weight: .medium))
+                            Text(homeIsDesktop ? "Desktop" : "None").font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(shown ? Palette.accent : Palette.barLabel)
                         }
                         .padding(.horizontal, 5)
@@ -59,7 +62,8 @@ struct SideAppRow: View {
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(shown ? 0.14 : 0)))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(shown ? "The desktop, shown" : "Show the desktop")
+                    .accessibilityLabel(homeIsDesktop ? (shown ? "The desktop, shown" : "Show the desktop")
+                                                      : (shown ? "No app on this iPhone" : "Send the app back to the desktop"))
                 }
                 ForEach(client.sideApps) { app in
                     let shown = client.sideShown == app.bundleID

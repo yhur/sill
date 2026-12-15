@@ -1184,6 +1184,19 @@ final class StreamServer {
         queue.asyncAfter(deadline: .now() + within) { connection.cancel() }
     }
 
+    /// Every admitted client is let go with `goodbye`, as one another device replaced is (`took`): nothing more it
+    /// sends reaches the Mac, it hears why, and its connection closes. Thread-safe.
+    func dropAll(_ goodbye: Goodbye) {
+        queue.async { [self] in
+            for client in clients.values where !client.revoked && !client.evicted {
+                client.revoked = true
+                client.endedByMac = .cutOff
+                onClientRevoked?(client.connection)
+                self.goodbye(goodbye, to: client.connection)
+            }
+        }
+    }
+
     /// Every admitted client, home and remote, gets `goodbye` (the app's Quit and the signal path:
     /// "quit"); returns once each message was handed to the network or after `within`. Call from
     /// any thread but the network queue.

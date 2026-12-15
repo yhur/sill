@@ -319,6 +319,9 @@ final class AppModel {
     /// Pair iPhone or iPad… (the menu, the panes, -SillPairAfter): opens a pairing window, or
     /// brings the open one forward with its code (one a device opened becomes the remote door's too).
     func pairDevice() {
+        // Never a pairing code while a device is connected, at home or away: Sill's windows are in the Desktop's
+        // picture (this fork), so the code would go out to it. The menu's item is greyed then; this covers Settings.
+        if coordinator?.status.snapshot.devices.isEmpty == false { return }
         // A window up already comes forward at once; the offer made again (with addresses, when a
         // device opened it) follows once the remote door's port and addresses are known.
         _ = bringPairingForward?()

@@ -237,6 +237,13 @@ public struct Goodbye: Codable, Sendable, Equatable {
         Goodbye(reason: replaced, message: "\(newcomer.isEmpty ? "Another device" : newcomer) connected to this Mac, which serves one device at a time. Tap it to take it back.",
                 reconnect: false)
     }
+    /// This fork (Yoonseok, 2026-12-15: a login at the Mac itself, "if successful, the remote session drops"): someone
+    /// unlocked the Mac at the Mac, so its devices are let go. As `replaced`: shown by `message`, never reconnecting.
+    public static let takenBack = "takenBack"
+    public static func takenBackAtMac() -> Goodbye {
+        Goodbye(reason: takenBack, message: "Someone logged in at the Mac itself, so this session ended. Tap it to connect again.",
+                reconnect: false)
+    }
     /// Whether a device that connects takes the Mac from a session already there: every session but its own other
     /// connection (the same key: a move between Wi-Fi, the cable and the remote door, which the device closes itself).
     /// A session without a key (the plain home door) is never taken for the same device.

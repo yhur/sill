@@ -1540,7 +1540,7 @@ struct StreamScreen: View {
                                 client.pickSide(id, room: sideSpace, only: solo)
                                 withAnimation(.easeOut(duration: 0.2)) { sideBarIn = false }
                             } : nil,
-                            sideDesktop: solo)
+                            sideDesktop: true, sideHomeIsDesktop: solo)
         let sideOn = sideOffered && !solo && client.sideShown != nil
         return ZStack(alignment: .top) {
             // The desktop's side stays under the app, covered by it and as it was: its input view keeps the hardware
@@ -1613,7 +1613,7 @@ struct StreamScreen: View {
             if DuoLayout.phoneArrangement, !preview {
                 MarginButtons(keyboardShown: keyboardShown,
                               toggleKeyboard: { setSettings(false, restoreKeyboard: false); overlay.toggleKeyboard() },
-                              sendHome: sideOn ? { client.pickSide(nil, room: sideSpace) } : nil)
+                              sendHome: nil)
             }
         }
         .onChange(of: sideOn) { _, on in if !on { sideBarIn = false } }
@@ -1920,11 +1920,11 @@ private struct MarginButtons: View {
                      label: "Touch mode: \(TouchMode.stored(touchModeRaw).title). Tap to change.") {
                     if let sendHome { sendHome() } else { touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue }
                 }
-                .position(x: x, y: 50)
+                .position(x: x, y: 32)   // level with the top bar's icons
                 icon("keyboard", lit: keyboardShown, label: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
                      action: toggleKeyboard)
                     .modifier(KeyboardButtonGate())
-                    .position(x: x, y: 100)
+                    .position(x: x, y: 82)
             }
         }
         .ignoresSafeArea()
@@ -1960,6 +1960,9 @@ private struct TopBar: View {
     /// The list has a Desktop item, and the touch-mode button keeps its own work (an iPhone on its side with the
     /// picture on its own screen, where a touch or the trackpad works the shown app).
     var sideDesktop = false
+    /// What the list's first item is: the desktop (no display: the desktop comes back to this screen), or an empty
+    /// dashed square (with a display: nothing on this screen, the trackpad again).
+    var sideHomeIsDesktop = true
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
 
     var body: some View {
@@ -1968,7 +1971,7 @@ private struct TopBar: View {
             // Desktop (docs/steps/2026-12-13-desktop-only.md, "Stage 4"), so the buttons keep to the trailing end,
             // past the book pose's fold. With the desktop on an external display, the Mac's running apps (SideAppRow).
             if let pickSide {
-                SideAppRow(client: client, height: metrics.buttonHeight, desktop: sideDesktop, pick: pickSide)
+                SideAppRow(client: client, height: metrics.buttonHeight, desktop: sideDesktop, homeIsDesktop: sideHomeIsDesktop, pick: pickSide)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Spacer(minLength: 0)
@@ -1983,7 +1986,9 @@ private struct TopBar: View {
                        action: {
                            // An app beside the monitor on this iPhone (SideApp): the button sends it home, and the
                            // trackpad is back (Yoonseok, 2026-12-15).
-                           if let pickSide, !sideDesktop, client.sideShown != nil { pickSide(nil); return }
+                           // The list's Desktop item sends a shown app home, with or without a display (Yoonseok,
+                       // 2026-12-15: "freeing the trackpad/touch"); this button only changes the mode.
+                       if let pickSide, !sideDesktop, client.sideShown != nil { pickSide(nil); return }
                            touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue
                        })
 

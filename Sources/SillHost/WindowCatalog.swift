@@ -27,6 +27,13 @@ final class WindowCatalog {
     /// out, so Sill's own windows (the pairing code above all) never reach a device. Nil when it
     /// is not listed (the CLI has no windows; see `resolveOwnApplication`).
     private(set) var ownApplication: SCRunningApplication?
+    /// This fork (docs/steps/2026-12-15-desktop-iphone.md, "Sill's own menu in the picture"): Sill's windows that
+    /// never go out in a Desktop stream, as the last look listed them: its black curtain over a screen
+    /// (PrivacyCurtain, at DarkenPolicy.windowLevel; left in, it streamed a black picture). Every other window of
+    /// Sill's (its menu, Settings, the log, the pairing window) streams as any app's.
+    private(set) var ownPrivateWindows: [SCWindow] = []
+    /// One opened or closed: the Desktop's capture is built again without it (a running capture's filter is fixed).
+    var onOwnPrivateWindowsChanged: (() -> Void)?
     /// When the last look (`refreshWindows`) landed, on the clock that keeps counting while the Mac
     /// sleeps. Nil before the first. A capture is built from the look only while it will do
     /// (CatalogLook, the coordinator's `lookAgainIfStale`): after a spell with no device it can be a
@@ -377,6 +384,10 @@ final class WindowCatalog {
         appliedSeq = seq
         lookedAt = .now
         ownApplication = content.applications.first { $0.processID == Self.ownPID }
+        let secret = content.windows.filter { Self.isOwn($0) && $0.windowLayer >= DarkenPolicy.windowLevel }
+        let changed = Set(secret.map(\.windowID)) != Set(ownPrivateWindows.map(\.windowID))
+        ownPrivateWindows = secret
+        if changed { onOwnPrivateWindowsChanged?() }
         if remembersBuiltIn, let b = content.displays.first(where: { CGDisplayIsBuiltin($0.displayID) != 0 }) {
             Self.rememberBuiltIn(widthPt: b.width, heightPt: b.height)
         }

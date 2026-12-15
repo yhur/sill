@@ -13,6 +13,12 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// The running stream, or the one being started. Set, read and taken under `streamLock`: its frames and its stop
     /// come on ScreenCaptureKit's threads, a start and a stop on the coordinator's.
     private var current: SCStream?
+
+    /// Another filter for the running capture (the same display, other windows left out), with no restart.
+    func update(filter: SCContentFilter) async {
+        guard let stream = current else { return }
+        do { try await stream.updateContentFilter(filter) } catch { print("Capture: the filter could not be changed: \(error)") }
+    }
     /// The start being waited for, and how to fail it (a stop of its stream meanwhile). Under `streamLock`.
     private var starting: (stream: SCStream, fail: (Error) -> Void)?
     private let streamLock = NSLock()

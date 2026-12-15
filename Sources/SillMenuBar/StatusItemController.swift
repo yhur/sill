@@ -167,7 +167,11 @@ enum MenuBuilder {
         menu.append(.separator)
 
         if p.remoteAccessNote != nil {
-            menu.append(MenuEntry(kind: .item, title: "Pair iPhone or iPad…", enabled: p.canPair, action: .showPairing))
+            menu.append(MenuEntry(kind: .item, title: "Pair iPhone or iPad…",
+                                  // This fork (Yoonseok, 2026-12-15: "enabled only when the user is using the actual
+                                  // machine not remote even on the home LAN"): greyed while any device is connected,
+                                  // since Sill's windows are in the picture now and the code would be too.
+                                  enabled: p.canPair && p.devices.isEmpty, action: .showPairing))
         }
         menu.append(MenuEntry(kind: .item, title: "Show Log…", action: .showLog))
         menu.append(MenuEntry(kind: .item, title: "Settings…", key: ",", action: .showSettings))

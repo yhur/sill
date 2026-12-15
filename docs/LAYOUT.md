@@ -14,6 +14,10 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   segments; `Tests/checks/audio-packetizer`) and `AudioPlayout` (the device's timing of the Mac's sound; pure,
   `Tests/checks/audio-playout`); SillHostCore depends on it and the iOS project links its product (pbxproj
   AA05, DA01).
+- `Sources/SillHost/LocalInputMask.swift` — this fork: the Mac's own keyboard and trackpad kept from it while a device is
+  connected (an active event tap on its own thread; ⌃⌘Q, the system's keys and Sill's own posts pass), off at the lock
+  screen; `maskLocalInput` false in the defaults keeps it off. The coordinator's `lookAtInputMask` and, at an unlock at
+  the Mac itself, `StreamServer.dropAll`.
 - `Sources/StreamProtocol/SideApp.swift` — this fork's app beside the monitor: kinds 200–204's types (the Mac's running
   apps, a device's pick), the generation both sides announce, and the pointer's way between the desktop and the app's
   window (`through`). The Mac's part is the extension at the end of `StreamCoordinator.swift`, the iPhone's
