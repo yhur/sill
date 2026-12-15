@@ -37,10 +37,10 @@ final class PrivacyLock {
     /// coordinator's `sparesUnlockHere`). `wait`: Wait before locking (HostConfig.lockWait's seconds, 2026-12-08). `real`:
     /// Sill.app itself (PrivacyPolicy.locksForReal), whose locker locks; anything else gets the dry run. `testHost`:
     /// whether the TEST ONLY hooks count.
-    init(on: Bool, sleeps: Bool, onlyAway: Bool, spares: Bool = false, wait: Double = PrivacyPolicy.grace, real: Bool, testHost: Bool,
+    init(on: Bool, sleeps: Bool, onlyAway: Bool, spares: Bool = false, wait: Double = PrivacyPolicy.grace, dropWait: Double = PrivacyPolicy.grace, real: Bool, testHost: Bool,
          status: HostStatus, gate: LockGate, environment: [String: String] = ProcessInfo.processInfo.environment) {
         let hooks = PrivacyPolicy.testHooks(testHost: testHost, environment: environment)
-        let grace = hooks.grace ?? PrivacyPolicy.grace
+        let grace = hooks.grace ?? dropWait      // this fork's coordinator: 0, the lock at once after a drop too
         testWait = hooks.grace
         let wait = hooks.grace ?? wait
         state = PrivacyPolicy.State(on: on, sleeps: sleeps, onlyAway: onlyAway, grace: grace, wait: wait, sparesUnlockHere: spares)

@@ -142,6 +142,11 @@ package final class StreamCoordinator {
     private var stageLosses = 0
     /// This Mac's own keyboard and trackpad kept from it while a device is connected (LocalInputMask), and the count of
     /// sessions it goes by.
+    /// This fork (Yoonseok, 2026-12-15: "when the remote disconnects, let the local show the login panel"): a device
+    /// that left is followed by the lock at once, not after Settings' Wait before locking (HostConfig.lockWait, unused
+    /// here), and a dropped connection the same (his clarification: "the screen is black or asks the user to press
+    /// ctrl-cmd-q. I want it to pass this and to show the login panel right away"): the device types the password again.
+    private static let lockWaitNow = 0.0
     private let inputMask = LocalInputMask()
     private let takeBack = TakeBack()
     /// ⌃⌘Q, the Mac's password and Return at the Mac while a device is connected (LocalInputMask's `onTakeBack`): the
@@ -652,7 +657,7 @@ package final class StreamCoordinator {
                          guardHook.line].compactMap { $0 } + vdHook.lines + [vdSteps.line, encoderHook.line, appsHook.line].compactMap { $0 }
         status = HostStatus()
         privacy = PrivacyLock(on: config.lockAfterSession, sleeps: config.lockSleepsDisplay, onlyAway: config.lockOnlyAfterAway,
-                              spares: Self.sparesUnlockHere(config), wait: config.lockWait.seconds,
+                              spares: Self.sparesUnlockHere(config), wait: Self.lockWaitNow, dropWait: Self.lockWaitNow,
                               real: PrivacyPolicy.locksForReal(synthetic: synthetic, bundled: !testHooks),
                               testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
                               status: status, gate: SessionLock.shared.gate)
@@ -1285,7 +1290,7 @@ package final class StreamCoordinator {
         }
         // Lock this Mac when the last device leaves and its two switches, at once too: off ends a wait under way now.
         privacy.switched(on: new.lockAfterSession, sleeps: new.lockSleepsDisplay, onlyAway: new.lockOnlyAfterAway,
-                         spares: Self.sparesUnlockHere(new), wait: new.lockWait.seconds)
+                         spares: Self.sparesUnlockHere(new), wait: Self.lockWaitNow)
         // Darken this Mac's screen, at once too: off lifts the black now.
         darken.switched(new)
         guard new != target else { return false }

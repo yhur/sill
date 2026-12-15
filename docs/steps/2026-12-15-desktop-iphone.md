@@ -342,3 +342,7 @@ undone in 0.5 s, then the darkening's 5 s wait for the device to come back and t
 6.7 s after Return. Now the take-back is the darkening's own unlock (`tookBackHere`: lit at once, no wait) and the
 Virtual Desktop is released (`VirtualDesktopLife.release`: it goes as soon as no device shows it), the same after a
 login at the Mac.
+
+Yoonseok, 2026-12-15: "when the remote disconnects, let the local show the login panel". The lock after the last device
+leaves existed with a 30 s wait (black meanwhile); the coordinator now gives PrivacyLock a wait of 0 (`lockWaitNow`), so
+a device that left is followed by the lock at once. A dropped connection the same (his clarification: no black, no hint, "show the login panel right away"), so a device whose connection broke types the password when it is back.
