@@ -278,7 +278,10 @@ check(before("endBlank(", "moveVirtualDesktopWindowsOut(", in: coordinator, afte
       "Quit: the main display back before the windows go out")
 check(before("endBlank(", "displays.remove(.desktop)", in: coordinator, after: "private func removeHeadlessDisplay("),
       "the headless display's removal: the main display back first")
-check(coordinator.contains("CGCompleteDisplayConfiguration(config, .forSession)"), "the arrangement lasts the login session at most (.forSession: .forAppOnly answered 1006)")
+// Since 2026-12-14 the change is DisplayArrange's (asked by Sill, then by a helper process when macOS refuses Sill).
+check(source("Sources/SillHost/DisplayArrange.swift").contains("return CGCompleteDisplayConfiguration(config, .forSession)")
+      && coordinator.contains("DisplayArrange.apply(.origins(origins))"),
+      "the arrangement lasts the login session at most (.forSession: .forAppOnly answered 1006)")
 check(!coordinator.contains(".permanently)"), "never a permanent display configuration")
 check(coordinator.contains("let stop = MacScreenChoice.stop(on: blankOn, wanted: wanted, chosen: catalog.desktopDisplayUUID,"), "the first stop at a device's pick of the Desktop (BlankMacScreen.firstStop through MacScreenChoice.stop)")
 check(before("bringVirtualDesktopWindowsBack(to: b)", "lookAtBlankScreen()", in: coordinator, after: "private func makeVirtualDesktop("),

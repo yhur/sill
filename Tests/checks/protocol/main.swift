@@ -687,5 +687,30 @@ check("text scale: not while the Desktop streams", !TextScale.selectable(streami
 check("text scale: not while nothing streams", !TextScale.selectable(streaming: .none))
 check("text scale: VoiceOver hears a dimmed Aa is for a window", TextScale.unavailableHint == "Available for a window.")
 
+// MARK: - Every mouse button to the Mac (this fork): InputEvent.button, MouseButtons, WindowList.buttons
+
+for (n, down) in [(3, true), (3, false), (4, true), (5, false), (6, true), (32, false)] {
+    let e = InputEvent.button(n, down: down, x: 0.25, y: 0.75)
+    check("buttons: button \(n) \(down ? "down" : "up") round-trips", Wire.decode(InputEvent.self, from: Wire.encode(e)) == e)
+}
+check("buttons: carried by number, any a mouse reports, 3 (the wheel's click) to 32", MouseButtons.numbers == 3...32)
+for e in [InputEvent.mouseMove(dx: 1.5, dy: -2), .mouseButton(1, down: true), .mouseButton(6, down: false), .mouseWheel(dx: 0, dy: -1)] {
+    check("the mouse as it is: \(e) round-trips", Wire.decode(InputEvent.self, from: Wire.encode(e)) == e)
+}
+check("the mouse as it is: its own generation, after the buttons'", MouseButtons.rawGeneration == 2
+      && MouseButtons.hostTakesRaw(2) && !MouseButtons.hostTakesRaw(1) && !MouseButtons.hostTakesRaw(nil)
+      && MouseButtons.hostTakes(2) && MouseButtons.rawNumbers == 1...32)
+check("buttons: a host before them cannot decode one (so a device sends them only to a host that says it takes them)",
+      !String(decoding: Wire.encode(InputEvent.button(4, down: true, x: 0, y: 0)), as: UTF8.self).contains("pointer"))
+var buttonsList = WindowList(macName: "Mac", windows: [], active: .desktop)
+check("buttons: a window list without it says nil (a host before it), and has no key for it", buttonsList.buttons == nil
+      && Wire.decode(WindowList.self, from: Wire.encode(buttonsList))?.buttons == nil
+      && !String(decoding: Wire.encode(buttonsList), as: UTF8.self).contains("buttons"))
+buttonsList.buttons = MouseButtons.generation
+check("buttons: a window list carries the generation as \"buttons\"", Wire.decode(WindowList.self, from: Wire.encode(buttonsList))?.buttons == 1
+      && String(decoding: Wire.encode(buttonsList), as: UTF8.self).contains(#""buttons":1"#))
+check("buttons: only a host that says 1 or more takes them", !MouseButtons.hostTakes(nil) && !MouseButtons.hostTakes(0)
+      && MouseButtons.hostTakes(1) && MouseButtons.hostTakes(2))
+
 print(fails == 0 ? "ALL PASS (\(passes) checks)" : "\(fails) FAILED of \(passes + fails)")
 exit(Int32(min(fails, 100)))

@@ -5,6 +5,10 @@ import SillHostCore
 // lifecycle, like the CLI's --virtual-display branch: NSApplication.run() is what lets this
 // process see its virtual display's modes (VirtualDisplay.swift, "Event loop").
 
+// A helper run for one change of the displays' arrangement (DisplayArrange): asked, answered and ended, before anything
+// of the app begins (no log file, no second Sill).
+DisplayArrange.runIfHelper()
+
 // Line-buffered stdout, so a run from Terminal reads live, as the CLI's does.
 setvbuf(stdout, nil, _IOLBF, 0)
 // A write to a closed pipe (stdout of a Terminal that went away) must not end the host.

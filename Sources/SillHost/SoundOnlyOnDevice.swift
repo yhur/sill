@@ -9,8 +9,8 @@ import Foundation
 /// it is and off.
 ///
 /// - **When** (`wanted`): the switch on (HostConfig.soundOnlyOnDevice: on in this fork's Sill.app, off in `standard`), Send
-///   Audio on, at least one connected device that plays the sound, the pipeline capturing it without a problem, and Sill
-///   not quitting. Whatever stops the sound for good (the last such device leaves, Send Audio or the switch off, Quit:
+///   Audio on, at least one connected device that plays the sound (the capture running or not: a lock stops it), and Sill
+///   not quitting; or, with no device left, this Mac still locked while Sill holds a device it muted (back at the unlock). Whatever stops the sound for good (the last such device leaves, Send Audio or the switch off, Quit:
 ///   `immediate`) lets the device play at once; anything else (the capture restarting with the picture, a lock, a select
 ///   between sources) waits `hold` seconds first, so a restart does not make the speakers blip.
 /// - **What** (`State.step`): only the default output device, one at a time. One whose mute is off is muted, and remembered
@@ -30,9 +30,12 @@ enum SoundOnlyOnDevice {
     /// Seconds a device stays muted after the sound stopped for a reason that may pass at once (`immediate` false).
     static let hold: Double = 3
 
-    /// Whether the default output device should be muted now.
-    static func wanted(on: Bool, sendAudio: Bool, listeners: Int, capturing: Bool, quitting: Bool) -> Bool {
-        on && sendAudio && listeners > 0 && capturing && !quitting
+    /// Whether the default output device should be muted now: while a device is sent the sound, whether or not the capture
+    /// runs (a lock stops it, and the Mac's speakers must not play at its lock screen: Yoonseok, 2026-12-14, "I don't want
+    /// anyone to notice when I'm using it remotely"); and, once no device is, while this Mac stays locked (or off
+    /// console) with a device Sill muted still held (`holding`), so its sound comes back only at an unlock.
+    static func wanted(on: Bool, sendAudio: Bool, listeners: Int, quitting: Bool, locked: Bool = false, holding: Bool = false) -> Bool {
+        on && !quitting && (sendAudio && listeners > 0 || locked && holding)
     }
 
     /// Whether a release lets the device play at once: the sound stopped for good, not for a moment.
@@ -45,7 +48,7 @@ enum SoundOnlyOnDevice {
         if quitting { return "Sill is quitting" }
         if !on { return "Play sound only on the device is off" }
         if !sendAudio { return "Send Audio is off" }
-        if listeners <= 0 { return "no connected device plays the sound" }
+        if listeners <= 0 { return "no connected device plays the sound and this Mac is unlocked" }
         return "the sound stopped"
     }
 
@@ -113,6 +116,20 @@ enum SoundOnlyOnDevice {
         /// A look: whether the sound should be off this Mac (`wanted`), whether a release is for good (`immediate`) and
         /// why (`why`), the default output device now (nil: none), and the time.
         mutating func step(wanted: Bool, immediate: Bool, why: String, device: Device?, now: Double) -> [Action] {
+            if held == nil, let device, let l = leftovers.first(where: { $0.uid == device.uid }) {
+                // A device a crash left muted (not connected at launch), seen again: still muted, it is Sill's mute,
+                // never the person's. Held as Sill's while the sound plays (back to playing at the release), unmuted
+                // at once otherwise; one playing or with no settable mute leaves the record.
+                leftovers.removeAll { $0.uid == device.uid }
+                guard device.mute == .muted else { return [.record(record)] + step(wanted: wanted, immediate: immediate, why: why, device: device, now: now) }
+                if wanted {
+                    releaseAt = nil
+                    held = Held(uid: l.uid, name: device.name, sillMuted: true)
+                    return [.record(record)]
+                }
+                return [.unmute(l, why: "Sill ended last time while it held it muted"), .record(record)]
+                    + release(immediate: immediate, why: why, now: now)
+            }
             if let h = held, h.sillMuted, let device, device.uid == h.uid, device.mute == .playing {
                 // Unmuted on this Mac meanwhile (during a hold too): the person's now, never muted again by this sound,
                 // and never unmuted by Sill if the person mutes it again.
@@ -135,6 +152,13 @@ enum SoundOnlyOnDevice {
             }
             guard let device else { return [] }
             return take(device)
+        }
+
+        /// Nothing held and nothing wanted (no look reads a device then): the devices said to have no settable mute, or
+        /// whose mute failed, are forgotten, so the next sound tries each again.
+        mutating func idle() {
+            releaseAt = nil
+            saidCannot = []
         }
 
         /// A mute the seam could not set: the device keeps playing, as one with no settable mute, and leaves the record.

@@ -401,6 +401,11 @@ enum TouchMode: String, CaseIterable, Equatable, Sendable {
     }
 
     /// What `Sill.touchMode` holds: "trackpad" is Trackpad, and anything else, nothing included, Direct Touch.
+    /// The bar's button for it (this fork): its symbol, its short label, and the mode a tap changes to.
+    var barSymbol: String { self == .direct ? "hand.tap" : "rectangle.and.hand.point.up.left" }
+    var barLabel: String { self == .direct ? "Touch" : "Trackpad" }
+    var other: TouchMode { self == .direct ? .trackpad : .direct }
+
     static func stored(_ raw: String?) -> TouchMode {
         raw.flatMap(TouchMode.init(rawValue:)) ?? .direct
     }

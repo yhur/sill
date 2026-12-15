@@ -225,16 +225,19 @@ final class OutputMute {
     }
 
     /// What the coordinator knows now.
-    func look(on: Bool, sendAudio: Bool, listeners: Int, capturing: Bool, quitting: Bool) {
-        last = (SoundOnlyOnDevice.wanted(on: on, sendAudio: sendAudio, listeners: listeners, capturing: capturing, quitting: quitting),
+    func look(on: Bool, sendAudio: Bool, listeners: Int, locked: Bool, quitting: Bool) {
+        last = (SoundOnlyOnDevice.wanted(on: on, sendAudio: sendAudio, listeners: listeners, quitting: quitting,
+                                         locked: locked, holding: state.held?.sillMuted == true),
                 SoundOnlyOnDevice.immediate(on: on, sendAudio: sendAudio, listeners: listeners, quitting: quitting),
                 SoundOnlyOnDevice.why(on: on, sendAudio: sendAudio, listeners: listeners, quitting: quitting))
         again()
     }
 
     private func again() {
-        // No device is read while nothing is held and nothing is wanted: an idle Sill touches no Core Audio device.
-        guard last.wanted || state.held != nil else { return }
+        // No device is read while nothing is held, nothing is wanted and no device a crash left muted waits to be seen:
+        // an idle Sill touches no Core Audio device. The devices said to have no settable mute (or whose mute failed)
+        // are forgotten, so the next sound tries each again.
+        guard last.wanted || state.held != nil || !state.leftovers.isEmpty else { state.idle(); return }
         let now = (ContinuousClock.now - origin) / .seconds(1)
         run(state.step(wanted: last.wanted, immediate: last.immediate, why: last.why, device: seam.defaultDevice(), now: now))
         seam.watch(state.held?.uid)

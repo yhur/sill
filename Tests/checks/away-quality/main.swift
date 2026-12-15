@@ -168,7 +168,8 @@ do {
 // and `app`, named in the log's line, kept by `validated`, set by a HostConfig made with it, never moved by a device's
 // change at home or away, and no other knob moved by it.
 do {
-    check(!standard.lockAfterSession && !HostConfig.app.lockAfterSession, "standard and app: the lock when the last device leaves off")
+    check(!standard.lockAfterSession && HostConfig.app.lockAfterSession,
+          "standard: the lock when the last device leaves off; this fork's app: on (the desktop never left logged on)")
     var on = standard
     on.lockAfterSession = true
     eq(standard.changes(to: on), "lock when the last device leaves off → on", "changes: the lock's switch")
@@ -687,9 +688,11 @@ do {
     sameButTheTwo.darkenHidesPointer = standard.darkenHidesPointer
     // This fork's Play sound only on the device (SoundOnlyOnDevice): on.
     sameButTheTwo.soundOnlyOnDevice = standard.soundOnlyOnDevice
-    check(sameButTheTwo == standard, "app is standard but for the virtual display, Send Audio, this fork's Blank Mac screen and its sound only on the device")
+    // This fork's lock when the last device leaves (the desktop never left logged on): on.
+    sameButTheTwo.lockAfterSession = standard.lockAfterSession
+    check(sameButTheTwo == standard, "app is standard but for the virtual display, Send Audio, this fork's Blank Mac screen, its sound only on the device and its lock when the last device leaves")
     check(app.validated() == app, "app is valid as it is")
-    eq(standard.changes(to: app), "virtual display off → on, send audio off → on, darken the screen off → any, a key on the dark Mac locks → passes, "
+    eq(standard.changes(to: app), "virtual display off → on, send audio off → on, lock when the last device leaves off → on, darken the screen off → any, a key on the dark Mac locks → passes, "
        + "the pointer on the dark screen hidden → shown, sound only on the device off → on, virtual desktop off → on", "changes: the knobs that differ")
 }
 

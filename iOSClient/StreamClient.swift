@@ -849,6 +849,9 @@ final class StreamClient: ObservableObject {
     /// (`WindowList.pinch`: `InputEvent.magnify` and `.rotate`, PinchRouting); nil from a Mac before it,
     /// which is sent neither. Cleared with the session.
     @Published var hostPinch: Int?
+    /// Whether this session's Mac takes a mouse's buttons beyond left and right (`WindowList.buttons`, `InputEvent.button`); nil from a Mac
+    /// before it, which is sent none. Not published: only `sendInput` reads it. Cleared with the session.
+    var hostButtons: Int?
     /// Whether this session's Mac repeats a key held down (`WindowList.keyRepeat`, KeyRepeat on the host):
     /// 1 from a Mac with key repeat, 2 from one that also has the ISO keyboards' two extra keys (ISOKeys),
     /// nil from one before key repeat. The stream's input view sends a hardware keyboard's characters as
@@ -3531,6 +3534,9 @@ final class StreamClient: ObservableObject {
         hostProtocol = nil
         hostGestures = nil
         hostPinch = nil
+        hostButtons = nil
+        RawMouse.shared.update(client: self)
+        ThumbKeyboard.shared.update(client: self)   // the thumb keyboard goes with the session
         hostKeyRepeat = nil
         remoteRoute = nil
         macInfo = nil
@@ -3691,6 +3697,10 @@ final class StreamClient: ObservableObject {
         // (`pinch`, PinchRouting): an older Mac could not decode it. The surfaces ask first; this is the last word.
         switch event {
         case .magnify, .rotate: guard PinchRouting.macTakes(hostPinch) else { return }
+        // A mouse's other buttons likewise (`buttons`, MouseButtons): an older Mac could not decode them.
+        case .button: guard MouseButtons.hostTakes(hostButtons) else { return }
+        // The mouse as it is (RawMouse) likewise, from a later generation.
+        case .mouseMove, .mouseButton, .mouseWheel: guard MouseButtons.hostTakesRaw(hostButtons) else { return }
         default: break
         }
         // Every input passes here, a hover and a flick's coast included.
@@ -3940,6 +3950,9 @@ final class StreamClient: ObservableObject {
         case .key(let usage, let down, _): pointerNote(.other, "key \(usage) \(down ? "down" : "up")")
         case .magnify(let phase, let x, let y, _): pointerNote(.scroll(CGPoint(x: x, y: y)), "a pinch's \(phase)")
         case .rotate(let phase, let x, let y, _): pointerNote(.scroll(CGPoint(x: x, y: y)), "a turn's \(phase)")
+        case .button(let n, let down, let x, let y): pointerNote(.pointer(CGPoint(x: x, y: y)), "button \(n) \(down ? "down" : "up")")
+        case .mouseMove, .mouseWheel: pointerNote(.other, "the mouse")
+        case .mouseButton(let n, let down): pointerNote(.other, "mouse button \(n) \(down ? "down" : "up")")
         }
     }
 
@@ -4156,6 +4169,9 @@ final class StreamClient: ObservableObject {
                 if self.hostProtocol != list.protocol { self.hostProtocol = list.protocol }
                 if self.hostGestures != list.gestures { self.hostGestures = list.gestures }
                 if self.hostPinch != list.pinch { self.hostPinch = list.pinch }
+                self.hostButtons = list.buttons
+                RawMouse.shared.update(client: self)   // the mouse as it is, when this Mac takes it
+                ThumbKeyboard.shared.update(client: self)
                 self.hostKeyRepeat = list.keyRepeat
                 // A locked Mac's list has no windows: the drawer and the panel say why, the cover over the
                 // stream too (LockedMac).

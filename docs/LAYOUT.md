@@ -405,6 +405,13 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   `Tests/checks/blank-screen`; the coordinator carries it out, StreamCoordinator.swift's "Blank Mac screen":
   `lookAtBlankScreen`, `beginBlank`, `endBlank`, `bringRealScreenWindows`, `configureOrigins` with `.forAppOnly`, and
   WindowCatalog's `audioDisplay`, the sound on a real screen),
+  `RawMouse` (this fork, docs/steps/2026-12-13-desktop-only.md, "The mouse as it is": a device's mouse as GameController
+  reports it, `InputEvent.mouseMove`, `.mouseButton`, `.mouseWheel`, turned into the Mac's pointer's travel and its
+  wheel's lines, `travel`, `held`, `lines`; pure; InputInjector's `rawMove`, `rawButton`, `rawWheel` post it; on the
+  device iOSClient/RawMouse.swift, GCMouse sent on untouched, an iPhone's buttons and wheel AssistiveTouch's, `movesOnly`),
+  `ThumbKeyboard` (this fork, docs/steps/2026-12-13-desktop-only.md, "Thumb keyboard": iOSClient/ThumbKeyboard.swift,
+  Sill's own see-through keys in a quarter circle at each bottom corner, over the picture, in place of iOS's keyboard
+  while `Sill.thumbKeyboard` is on; InputOverlayProxy's `toggleKeyboard` shows it),
   `MacScreenChoice` (this fork, docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in landscape": while
   Blank Mac screen is on and every device asks for the Mac's own screen, the Desktop on the main display as it is,
   no Virtual Desktop, no darkening: the device's word, `asks`; whether the Virtual Desktop is wanted,

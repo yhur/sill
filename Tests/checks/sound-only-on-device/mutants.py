@@ -11,11 +11,12 @@ import module
 F = "Sources/SillHost/SoundOnlyOnDevice.swift"
 H = "Sources/SillHost/HostConfig.swift"
 M = [
-    ("wanted without Send Audio", F, "on && sendAudio && listeners > 0 && capturing && !quitting", "on && listeners > 0 && capturing && !quitting"),
-    ("wanted with no device", F, "on && sendAudio && listeners > 0 && capturing && !quitting", "on && sendAudio && capturing && !quitting"),
-    ("wanted while not capturing", F, "on && sendAudio && listeners > 0 && capturing && !quitting", "on && sendAudio && listeners > 0 && !quitting"),
-    ("wanted while quitting", F, "on && sendAudio && listeners > 0 && capturing && !quitting", "on && sendAudio && listeners > 0 && capturing"),
-    ("wanted with the switch off", F, "on && sendAudio && listeners > 0 && capturing && !quitting", "sendAudio && listeners > 0 && capturing && !quitting"),
+    ("wanted without Send Audio", F, "on && !quitting && (sendAudio && listeners > 0 || locked && holding)", "on && !quitting && (listeners > 0 || locked && holding)"),
+    ("wanted with no device", F, "on && !quitting && (sendAudio && listeners > 0 || locked && holding)", "on && !quitting && (sendAudio || locked && holding)"),
+    ("wanted while quitting", F, "on && !quitting && (sendAudio && listeners > 0 || locked && holding)", "on && (sendAudio && listeners > 0 || locked && holding)"),
+    ("wanted with the switch off", F, "on && !quitting && (sendAudio && listeners > 0 || locked && holding)", "!quitting && (sendAudio && listeners > 0 || locked && holding)"),
+    ("unmuted at a lock with no device", F, "on && !quitting && (sendAudio && listeners > 0 || locked && holding)", "on && !quitting && (sendAudio && listeners > 0)"),
+    ("muted at any lock", F, "on && !quitting && (sendAudio && listeners > 0 || locked && holding)", "on && !quitting && (sendAudio && listeners > 0 || locked)"),
     ("a quit waits out the hold", F, "!on || !sendAudio || listeners <= 0 || quitting", "!on || !sendAudio || listeners <= 0"),
     ("the last device leaving waits", F, "!on || !sendAudio || listeners <= 0 || quitting", "!on || !sendAudio || quitting"),
     ("every release at once", F, "!on || !sendAudio || listeners <= 0 || quitting", "true"),

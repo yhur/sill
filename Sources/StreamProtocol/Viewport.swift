@@ -37,8 +37,8 @@ public struct Viewport: Codable, Hashable {
     public var screen: ViewportScreen?
     /// This fork (docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in landscape"): true while this device asks
     /// for the Mac's own main display as it is (MacScreen.asks: an iPhone held sideways with no external display showing
-    /// its picture), so a Mac whose Blank Mac screen is on streams that display, makes no Virtual Desktop for it and does
-    /// not darken for it (MacScreenChoice); false while it asks for the Virtual Desktop. Sent in every viewport of a device
+    /// its picture), so a Mac whose Blank Mac screen is on streams that display, makes no Virtual Desktop for it and darkens
+    /// it as always (MacScreenChoice; the capture leaves the black out); false while it asks for the Virtual Desktop. Sent in every viewport of a device
     /// from then on, so a turn and an external display coming or going carry it. Nil from every device before it: a Mac
     /// takes it as false (the Virtual Desktop, as before). An older host skips the key unharmed; a host never refuses a
     /// viewport for it.

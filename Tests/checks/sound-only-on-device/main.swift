@@ -29,19 +29,27 @@ typealias D = SoundOnlyOnDevice.Device
 
 // MARK: wanted, immediate, why
 
-for on in [false, true] { for send in [false, true] { for listeners in [0, 1, 2] { for capturing in [false, true] { for quitting in [false, true] {
-    let w = S.wanted(on: on, sendAudio: send, listeners: listeners, capturing: capturing, quitting: quitting)
-    eq(w, on && send && listeners > 0 && capturing && !quitting,
-       "wanted(on: \(on), send: \(send), listeners: \(listeners), capturing: \(capturing), quitting: \(quitting))")
+for on in [false, true] { for send in [false, true] { for listeners in [0, 1, 2] { for quitting in [false, true] {
+for locked in [false, true] { for holding in [false, true] {
+    let w = S.wanted(on: on, sendAudio: send, listeners: listeners, quitting: quitting, locked: locked, holding: holding)
+    eq(w, on && !quitting && (send && listeners > 0 || locked && holding),
+       "wanted(on: \(on), send: \(send), listeners: \(listeners), quitting: \(quitting), locked: \(locked), holding: \(holding))")
+}}
     let i = S.immediate(on: on, sendAudio: send, listeners: listeners, quitting: quitting)
     eq(i, !on || !send || listeners == 0 || quitting, "immediate(on: \(on), send: \(send), listeners: \(listeners), quitting: \(quitting))")
-}}}}}
+}}}}
 check(!S.immediate(on: true, sendAudio: true, listeners: 1, quitting: false), "a capture restart alone waits out the hold")
 eq(S.why(on: true, sendAudio: true, listeners: 1, quitting: true), "Sill is quitting", "why: quitting first")
 eq(S.why(on: false, sendAudio: false, listeners: 0, quitting: false), "Play sound only on the device is off", "why: the switch")
 eq(S.why(on: true, sendAudio: false, listeners: 0, quitting: false), "Send Audio is off", "why: Send Audio")
-eq(S.why(on: true, sendAudio: true, listeners: 0, quitting: false), "no connected device plays the sound", "why: the last device left")
+eq(S.why(on: true, sendAudio: true, listeners: 0, quitting: false), "no connected device plays the sound and this Mac is unlocked", "why: the last device left")
 eq(S.why(on: true, sendAudio: true, listeners: 2, quitting: false), "the sound stopped", "why: the sound stopped")
+check(S.wanted(on: true, sendAudio: true, listeners: 1, quitting: false, locked: true, holding: true),
+      "a lock (which stops the capture) keeps this Mac muted while a device is connected")
+check(S.wanted(on: true, sendAudio: true, listeners: 0, quitting: false, locked: true, holding: true),
+      "the last device gone while this Mac is locked: still muted until the unlock")
+check(!S.wanted(on: true, sendAudio: true, listeners: 0, quitting: false, locked: true, holding: false),
+      "a lock alone never mutes a device Sill does not hold")
 check(S.hold > 0 && S.hold <= 10, "the hold is a few seconds: \(S.hold)")
 
 // MARK: step, case by case
@@ -165,6 +173,32 @@ do {   // leftovers from a launch stay in every record until reached
     var muted = speakers; muted.mute = .muted
     eq(st.step(wanted: false, immediate: true, why: "x", device: muted, now: 1), [.unmute(speakersH, why: "x"), .record([gone])],
        "and after it goes")
+}
+do {   // a leftover seen again, still muted, is Sill's mute, never the person's (code review, 2026-12-14)
+    let gone = H(uid: "USB-DAC", name: "USB DAC", sillMuted: true)
+    let dac = D(uid: gone.uid, name: gone.name, mute: .muted)
+    var st = S.State(leftovers: [gone])
+    eq(st.step(wanted: true, immediate: false, why: "", device: dac, now: 0), [.record([gone])], "seen muted while the sound plays: held as Sill's")
+    eq(st.held, gone, "held as Sill's")
+    eq(st.leftovers, [], "no longer a leftover")
+    eq(st.step(wanted: false, immediate: true, why: "x", device: dac, now: 1), [.unmute(gone, why: "x"), .record([])], "back to playing at the release")
+    var idle = S.State(leftovers: [gone])
+    eq(idle.step(wanted: false, immediate: true, why: "x", device: dac, now: 0),
+       [.unmute(gone, why: "Sill ended last time while it held it muted"), .record([])], "seen muted with no sound: unmuted at once")
+    var played = S.State(leftovers: [gone])
+    var playing = dac; playing.mute = .playing
+    eq(played.step(wanted: false, immediate: true, why: "x", device: playing, now: 0), [.record([])], "seen playing: dropped, nothing set")
+    var playedWanted = S.State(leftovers: [gone])
+    eq(playedWanted.step(wanted: true, immediate: false, why: "", device: playing, now: 0), [.record([]), .record([gone]), .mute(gone)],
+       "seen playing while the sound plays: dropped, then muted as any device")
+}
+do {   // a mute that failed is tried again once the sound has stopped with nothing held (OutputMute reads no device then)
+    var st = S.State()
+    _ = st.step(wanted: true, immediate: false, why: "", device: speakers, now: 0)
+    _ = st.muteFailed(uid: speakers.uid)
+    st.idle()
+    eq(st.step(wanted: true, immediate: false, why: "", device: speakers, now: 1), [.record([speakersH]), .mute(speakersH)],
+       "tried again after an idle")
 }
 
 // MARK: atLaunch
@@ -312,6 +346,10 @@ check(!drySeam.isEmpty && !drySeam.contains("AudioObject") && !drySeam.contains(
 check(section(coordinator, from: "private func showAudio()", to: "/// Play sound only on the device: this Mac's output").contains("lookAtOutputMute()"),
       "every change of the sound's status or its devices' count looks")
 check(section(coordinator, from: "private func lookAtOutputMute()", to: "}").contains("quitting: shuttingDown"), "the look knows Sill is quitting")
+check(section(coordinator, from: "private func lookAtOutputMute()", to: "}").contains("locked: lockReading.locked"), "the look knows this Mac is locked")
+check(section(coordinator, from: "private func lockChanged()", to: "let now = lockReading").contains("lookAtOutputMute()"),
+      "every lock and unlock looks")
+check(mute.contains("holding: state.held?.sillMuted == true"), "only a device Sill muted stays muted through a lock")
 let quit = section(coordinator, from: "package func shutdownForExit()", to: "audio.shutdown()")
 check(quit.contains("shuttingDown = true") && quit.contains("lookAtOutputMute()")
       && quit.range(of: "shuttingDown = true")!.lowerBound < quit.range(of: "lookAtOutputMute()")!.lowerBound,
@@ -321,7 +359,14 @@ check(section(coordinator, from: "private func adopt(", to: "// A Mac with no sc
 let runActions = section(mute, from: "private func run(_ actions", to: "case .unmute")
 check(runActions.contains("if recordFailed {"), "no mute the record does not name")
 check(mute.contains("atexit { CoreAudioOutputMute.restoreFromRecord() }"), "an exit lets go of what the record names")
-check(source("Sources/SillHost/PrivacyWatchdog.swift").contains("CoreAudioOutputMute.restoreFromRecord()"), "the hang watchdog lets go before its end")
+let watchdog = section(source("Sources/SillHost/PrivacyWatchdog.swift"), from: "private func end(bundlePath", to: "static func uptime()")
+check(watchdog.contains("CoreAudioOutputMute.restoreFromRecord()"), "the hang watchdog lets go before its end")
+check(watchdog.range(of: "try? p.run()").map { r in watchdog.range(of: "CoreAudioOutputMute.restoreFromRecord()").map { r.lowerBound < $0.lowerBound } ?? false } ?? false,
+      "the watchdog opens Sill again before it touches Core Audio (a HAL hang cannot keep Sill closed)")
+check(section(mute, from: "private func again()", to: "private func run(").contains("state.idle()"),
+      "an idle look forgets the devices whose mute failed")
+check(section(coordinator, from: "private func lookAtOutputMute()", to: "}").contains("listeners: audioListeners"),
+      "every device sent the sound keeps this Mac silent, its own Play Sound off too (no one at the Mac notices)")
 check(mute.contains("mScope: kAudioDevicePropertyScopeOutput") && mute.contains("AudioObjectIsPropertySettable"),
       "the output mute, settable checked first")
 check(!mute.contains("kAudioDevicePropertyVolumeScalar") && !mute.contains("VolumeScalar"), "the volume never touched")

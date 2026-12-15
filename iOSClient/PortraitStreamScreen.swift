@@ -152,6 +152,7 @@ struct PortraitStreamScreen: View {
     @ObservedObject var client: StreamClient
     var metrics: PortraitMetrics = .regular
     @Binding var keyboardShown: Bool
+    @AppStorage(TouchMode.defaultsKey) private var barTouchModeRaw = TouchMode.direct.rawValue
     @Binding var textScale: Double?
     @Binding var scaleOpen: Bool
     @Binding var latched: KeyModifiers
@@ -412,11 +413,15 @@ struct PortraitStreamScreen: View {
         HStack(spacing: 12) {
             Spacer(minLength: 0)
 
-            TextScaleControl(scale: $textScale, open: $scaleOpen,
-                             width: metrics.buttonWidth, height: metrics.buttonHeight,
-                             radius: metrics.buttonRadius, pointsPerStep: 36,
-                             offered: client.textScaleOffersOff, available: client.textScaleSelectable,
-                             unavailableHint: client.textScaleUnavailableHint)
+            // This fork (Yoonseok, 2026-12-14: "i need to access the touchmode(direct touch / trackpad) often"): the touch
+            // mode, where Aa was; a tap changes it, as the Settings panel's control does (TouchMode.defaultsKey).
+            barButton(open: false, symbol: TouchMode.stored(barTouchModeRaw).barSymbol, label: TouchMode.stored(barTouchModeRaw).barLabel,
+                      accessibilityLabel: "Touch mode: \(TouchMode.stored(barTouchModeRaw).title). Tap to change.",
+                      action: { barTouchModeRaw = TouchMode.stored(barTouchModeRaw).other.rawValue })
+                .opacity(scaleOpen ? 0 : 1)
+                .allowsHitTesting(!scaleOpen)
+
+            // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
 
             settingsButton()
                 .opacity(scaleOpen ? 0 : 1)
@@ -515,15 +520,18 @@ struct PortraitStreamScreen: View {
     private func phoneRow1(_ layout: PhonePortraitLayout) -> some View {
         let width = layout.buttons[PhonePortraitLayout.Button.apps.rawValue].width
         return HStack(spacing: PhonePortraitLayout.gap) {
-            Color.clear.frame(width: 2 * width + PhonePortraitLayout.gap, height: layout.row1.height)
+            Color.clear.frame(width: width, height: layout.row1.height)
                 .accessibilityHidden(true)
 
-            TextScaleControl(scale: $textScale, open: $scaleOpen,
-                             width: width, height: layout.row1.height,
-                             radius: metrics.buttonRadius, pointsPerStep: layout.rulerStep,
-                             iconBox: PortraitMetrics.phoneIconBox, iconSpacing: metrics.buttonSpacing,
-                             offered: client.textScaleOffersOff, available: client.textScaleSelectable,
-                             unavailableHint: client.textScaleUnavailableHint)
+            // This fork (Yoonseok, 2026-12-14: "i need to access the touchmode(direct touch / trackpad) often"): the touch
+            // mode, where Aa was; a tap changes it, as the Settings panel's control does (TouchMode.defaultsKey).
+            barButton(open: false, symbol: TouchMode.stored(barTouchModeRaw).barSymbol, label: TouchMode.stored(barTouchModeRaw).barLabel,
+                      width: width, accessibilityLabel: "Touch mode: \(TouchMode.stored(barTouchModeRaw).title). Tap to change.",
+                      action: { barTouchModeRaw = TouchMode.stored(barTouchModeRaw).other.rawValue })
+                .opacity(scaleOpen ? 0 : 1)
+                .allowsHitTesting(!scaleOpen)
+
+            // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
 
             barButton(open: keyboardShown, symbol: "keyboard", label: "Keyboard", width: width,
                       accessibilityLabel: keyboardShown ? "Hide the keyboard" : "Show the keyboard",

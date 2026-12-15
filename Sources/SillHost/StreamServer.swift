@@ -1340,11 +1340,25 @@ final class StreamServer {
     /// the floor at "0" every device is served, and above it the gate has judged it already. On
     /// `queue`.
     private func took(_ hello: Hello, from client: Client) {
+        let first = !client.helloSeen
         client.helloSeen = true
         let c = client.connection
         let name = SafeText.label(hello.device ?? "")
         if client.device == nil, !name.isEmpty { client.device = name }
         print(DeviceGate.helloLine(hello, endpoint: "\(c.endpoint)"))
+        // One device at a time (this fork): the newest takes the Mac. Every other session is told why and closed, as a
+        // removed one is (revoked first, so nothing more it sends reaches the Mac but the up of what it holds down).
+        if first, !client.revoked {
+            let who = client.route.pairedName ?? client.device ?? ""
+            for other in clients.values where other !== client && !other.revoked && !other.evicted
+                && Goodbye.replaces(newcomer: client.route.fingerprint, existing: other.route.fingerprint) {
+                other.revoked = true
+                other.endedByMac = .cutOff
+                onClientRevoked?(other.connection)
+                print("One device at a time: \(who.isEmpty ? "a device" : who) connected, so \(other.route.pairedName ?? other.device ?? "a device") at \(other.connection.endpoint) is disconnected.")
+                goodbye(Goodbye.replacedBy(who), to: other.connection)
+            }
+        }
         // The Mac's sound goes only to a device that said it plays a codec this host makes.
         client.audioCodec = AudioCodec.choose(offered: hello.audio)
         client.viewsOffConsole = (hello.offConsoleView ?? 0) >= LockedMac.viewGeneration

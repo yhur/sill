@@ -9,6 +9,7 @@ final class SillAppDelegate: UIResponder, UIApplicationDelegate {
     /// (ExternalPicture.watchScenes); before, it came by itself.
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        RawMouse.shared.start()   // the mouse as it is, to the Mac (RawMouse)
         ExternalPicture.shared.watchScenes()
         return true
     }

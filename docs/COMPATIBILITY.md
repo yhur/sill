@@ -112,6 +112,11 @@ device keeps working with Macs from the first public build on, or each says why
   say it zooms its picture instead; they join the list above once a public build carries them. This fork's
   `Viewport.macScreen` and `Hello.macScreen` (docs/steps/2026-12-13-desktop-only.md, "The Mac's own screen in
   landscape") are optional fields an older host skips unharmed, so they go to every host; a host takes nil as false.
+  Its mouse buttons beyond left and right (`InputEvent.button`, by number; the same step file, "Every mouse button to the
+  Mac") are a new case an older host cannot decode, so a device sends them only to a host whose window list says
+  `buttons` 1 or more (`MouseButtons.generation`), and drops them otherwise.
+  The mouse as it is (`InputEvent.mouseMove`, `.mouseButton`, `.mouseWheel`) likewise, from `buttons` 2
+  (`MouseButtons.rawGeneration`): a host that says 1 is sent none of them.
 - A device is refused, never served wrong. A host that can no longer serve older devices raises
   `DeviceGate.minimumDeviceVersion` ("0" today) by the plan's §4.6, and they get kind 22 "update"
   before anything else. A device from 2026-09-25 on that receives it shows the host's message word

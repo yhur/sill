@@ -1744,6 +1744,7 @@ private struct TopBar: View {
     /// Opens or closes the Settings panel; the second argument says whether closing puts the
     /// keyboard back (see `StreamScreen.setSettings`).
     let setSettings: (_ open: Bool, _ restoreKeyboard: Bool) -> Void
+    @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
 
     var body: some View {
         HStack(spacing: metrics.gap) {
@@ -1752,14 +1753,13 @@ private struct TopBar: View {
             // past the book pose's fold.
             Spacer(minLength: 0)
 
-            // Text size: the host sizes the Mac window to the panel divided by this scale, so a
-            // bigger number means a smaller Mac window and bigger text here. The slider unfolds to
-            // the right, over the two buttons after it, which fade while it is open.
-            TextScaleControl(scale: $textScale, open: $scaleOpen,
-                             width: metrics.buttonWidth, height: metrics.buttonHeight,
-                             pointsPerStep: metrics.buttonHeight >= 60 ? 44 : 40,
-                             offered: client.textScaleOffersOff, available: client.textScaleSelectable,
-                             unavailableHint: client.textScaleUnavailableHint)
+            // This fork (Yoonseok, 2026-12-14: "i need to access the touchmode(direct touch / trackpad) often"): the touch
+            // mode, where Aa was; a tap changes it, as the Settings panel's control does (TouchMode.defaultsKey).
+            button(open: false, symbol: TouchMode.stored(touchModeRaw).barSymbol, label: TouchMode.stored(touchModeRaw).barLabel,
+                   accessibilityLabel: "Touch mode: \(TouchMode.stored(touchModeRaw).title). Tap to change.",
+                   action: { touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue })
+
+            // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
 
             button(open: keyboardShown, symbol: "keyboard", label: "Keyboard",
                    accessibilityLabel: keyboardShown ? "Hide the keyboard" : "Show the keyboard",

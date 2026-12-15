@@ -438,8 +438,8 @@ package enum DarkenPolicy {
         /// The sessions registered now (cut off ones not counted), away from home and at home.
         private(set) var away = 0
         private(set) var home = 0
-        /// The sessions that never darken (this fork's MacScreenChoice: a device that asks for the Mac's own screen with
-        /// Blank Mac screen on), counted among `sessions` alone.
+        /// The sessions that never darken, counted among `sessions` alone. None today: MacScreenChoice.darkens has every
+        /// session darken, the Mac's own screen's too; kept so a later choice is one line there.
         private(set) var plain = 0
         /// The screens to cover now (rule 13).
         private(set) var screens = 0
@@ -543,9 +543,9 @@ package enum DarkenPolicy {
         /// The registered sessions changed (a connect, a departure, a move): how many are away and at home now.
         /// `dropped`: a departure that was a dropped connection (`DarkenPolicy.dropped`, run 9), whose wait lasts
         /// `dropWait` with Stay dark 30 seconds if a connection drops on.
-        /// `plain`: the sessions that never darken (this fork's MacScreenChoice: a device that asks for the Mac's own screen).
-        /// While one is connected and none that darkens, the black is down at once, no wait or hold (its device streams this
-        /// Mac's own screen and must see it lit): the last darkening session becoming plain (a turn), or leaving one behind,
+        /// `plain`: the sessions that never darken (0 today: MacScreenChoice.darkens has every session darken; kept for a
+        /// later choice). While one is connected and none that darkens, the black is down at once, no wait or hold (its device streams this
+        /// Mac's own screen undarkened): the last darkening session becoming plain (a turn), or leaving one behind,
         /// or a plain one connecting during the wait, as a change of scope lifts it (rule 9).
         mutating func sessions(away: Int, home: Int, plain: Int = 0, dropped: Bool = false, at now: Double) -> [Action] {
             let darkBefore = wantsDark, countingBefore = counting

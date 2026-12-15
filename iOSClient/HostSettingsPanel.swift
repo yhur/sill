@@ -93,6 +93,8 @@ struct HostSettingsPanel: View {
     /// This iPhone's Arrow Keys (#287; PhoneKeyRow.arrowKeysKey): off unless turned on, read by the key row
     /// (the four arrows after shift, in a row that scrolls), never sent; offered on an iPhone alone.
     @AppStorage(PhoneKeyRow.arrowKeysKey) private var arrowKeys = PhoneKeyRow.arrowKeysDefault
+    /// This fork's thumb keyboard (ThumbKeyboard.key): the Keyboard button shows Sill's own keys over the picture.
+    @AppStorage(ThumbKeyboard.key) private var thumbKeyboard = true
     /// Shake to Show Controls (full screen, docs/full-screen-plan.md): on unless turned off, never sent.
     @AppStorage(FullScreenPolicy.shakeKey) private var shakeShowsControls = true
     /// This device's switch for Hold, Then Drag (issue #178, PR #292; TouchHold): on unless turned off
@@ -1132,6 +1134,15 @@ struct HostSettingsPanel: View {
             }
             Footnote(text: PhoneKeyRow.Copy.footnote)
         }
+        if ThumbKeyboard.offered {
+            Rows {
+                Toggle(isOn: $thumbKeyboard) {
+                    Text("Thumb Keyboard").foregroundStyle(Palette.text)
+                }
+                .rowFrame()
+            }
+            Footnote(text: "The Keyboard button shows see-through keys in the two bottom corners, over the picture. They type as a Mac keyboard does, without autocorrection.")
+        }
         Rows {
             Toggle(isOn: $holdToLock) {
                 Text(ModifierLock.Copy.title).foregroundStyle(Palette.text)
@@ -1162,7 +1173,7 @@ struct HostSettingsPanel: View {
     /// the same; either way, that this device is muted while it is; for a Mac without sound (nil), what
     /// to update (no Mute row then). Each starts with "Beta.".
     static func sendAudioFooter(_ send: Bool?, muted: Bool, mac: String, device: String) -> String {
-        let mute = " Turn off Play Sound on This \(device) to silence it here alone; \(mac) keeps sending it."
+        let mute = " Turn off Play Sound on This \(device) to silence it here; \(mac) stays silent too."
             + (muted ? " This \(device) plays no sound now." : "")
         switch send {
         case true?:

@@ -365,6 +365,10 @@ package struct HostConfig: Equatable, Sendable {
         c.darkenScreen = .any
         c.darkenKeysLock = false
         c.darkenHidesPointer = false
+        // Lock this Mac when the last device leaves (PrivacyPolicy; Yoonseok, 2026-12-14: "when disconnecting or switching to
+        // other app on iphone, the desktop should stay not logged on"): the dark holds until the lock screen is up
+        // (DarkenPolicy rule 6), so the room never sees the desktop. A switch in Settings › Devices; a saved key wins.
+        c.lockAfterSession = true
         // Play sound only on the device (SoundOnlyOnDevice; docs/steps/2026-12-13-desktop-only.md, "Sound only on the
         // device"; Yoonseok, 2026-12-13: the sound only on the device, "the Screen Sharing way"): this Mac's output muted
         // while a device plays its sound. A switch in Settings › Streaming under Send audio; a saved key wins.

@@ -340,6 +340,8 @@ enum TextInputRules {
         switch event {
         case .pointer(let action, _, _): return action == .leftDown || action == .rightDown
         case .key(_, let down, _): return down
+        case .button(_, let down, _, _), .mouseButton(_, let down): return down   // a mouse's button: a click
+        case .mouseMove, .mouseWheel: return false
         case .text, .scroll, .scrollGesture, .magnify, .rotate: return false
         }
     }

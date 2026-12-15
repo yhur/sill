@@ -60,6 +60,11 @@ public struct WindowList: Codable {
     /// covers. A later generation says 2 and goes only to a host that says so. Set after the initializer,
     /// as `keyRepeat`.
     public var pinch: Int?
+    /// Whether this host takes a mouse's buttons beyond left and right, by number (`InputEvent.button`: 3 the wheel's click, 4
+    /// back, 5 forward, 6 and up whatever the mouse reports), and posts them as the Mac's own: 1 (`MouseButtons.generation`). Nil from every host before it: a device
+    /// sends none of them, and a press of those buttons does nothing there. This fork (docs/steps/2026-12-13-desktop-only.md,
+    /// "Every mouse button to the Mac"). Set after the initializer, as `pinch`.
+    public var buttons: Int?
     /// What this host takes and sends of the clipboard (kind 32, Clipboard.swift): 1 is text
     /// (`ClipboardPolicy.generation`). Nil from every host before 2026-10-14, and from one whose Share
     /// clipboard with devices is off: a device sends no kind 32 to either. A later generation

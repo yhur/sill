@@ -356,6 +356,13 @@ package final class StreamCoordinator {
     // and whether this host acts at all (Sill.app itself, the darkening's rule: DarkenPolicy.darkensForReal).
     private var blankArranged: (wasMain: UInt32, virtualDesktop: UInt32)?
     private var blankTried: UInt32?
+    /// The mirror trial (Yoonseok, 2026-12-14: "build the trial switch now"; docs/steps/2026-12-13-desktop-only.md, "Mirror
+    /// trial"): the real screens Sill made mirrors of the Virtual Desktop and blacked through their colour tables, and the
+    /// timer that blacks them again each second (macOS may put a table back). Empty while not mirrored.
+    private var blankMirrored: [UInt32] = []
+    private var blankGammaTimer: DispatchSourceTimer?
+    /// The trial's switch: `defaults write com.tosshub.sill.mac blankByMirror -bool true`, read at each begin.
+    private static var blankByMirror: Bool { UserDefaults.standard.bool(forKey: "blankByMirror") }
     private var blankDry = false
     private let blankForReal: Bool
     /// TEST ONLY (SILL_TEST_VD_APPS on a test host whose Virtual Desktop is only said): its apps and windows, only said.
@@ -1245,8 +1252,9 @@ package final class StreamCoordinator {
 
     /// Darken this Mac's screen (PrivacyScreen): the registered sessions now, away from home and at home, those the
     /// Mac no longer serves (`revoked`) left out; at a departure, how it ended (StreamServer's, run 9).
-    /// A session of a device that asks for the Mac's own screen never darkens (MacScreenChoice: DarkenPolicy's `plain`), and
-    /// the black is down at once while only such sessions are connected; asked again at each change of a device's word.
+    /// A session of a device that asks for the Mac's own screen darkens too (MacScreenChoice.darkens: the capture leaves the
+    /// black out, so the device still sees the desktop); DarkenPolicy's `plain` count stays 0, kept for a later choice. Asked
+    /// again at each change of a device's word.
     private func darkenSessions(departure: DarkenPolicy.Departure? = nil) {
         let live = routes.filter { !revoked.contains($0.key) }
         let n = MacScreenChoice.counts(on: blankOn, sessions: live.map { (away: $0.value.isAway, asks: macScreenAsks[$0.key] ?? false) })
@@ -2037,7 +2045,12 @@ package final class StreamCoordinator {
     /// under SILL_TEST_DISPLAY_ASLEEP while that file exists.
     private func pressLandsAsleep(_ event: InputEvent) -> Bool {
         if synthetic { return testDisplayAsleepFile.map { FileManager.default.fileExists(atPath: $0) } ?? false }
-        guard case .pointer(_, let x, let y) = event, let rect = currentSourceRect(), !rect.isNull else {
+        let at: (x: Double, y: Double)?
+        switch event {
+        case .pointer(_, let x, let y), .button(_, _, let x, let y): at = (x, y)
+        default: at = nil
+        }
+        guard let (x, y) = at, let rect = currentSourceRect(), !rect.isNull else {
             return CGDisplayIsAsleep(CGMainDisplayID()) != 0
         }
         var display = CGDirectDisplayID(0)
@@ -2085,6 +2098,8 @@ package final class StreamCoordinator {
         privacy.readingChanged()
         // Darken this Mac's screen: a lock, the device's unlock or the Mac's own (taken back, rule 8).
         darken.readingChanged()
+        // Play sound only on the device: a lock keeps this Mac's output muted, an unlock with no device lets it play.
+        lookAtOutputMute()
         let now = lockReading
         guard lockGate.established else { return }
         let was = lockActedOn, wasView = lockActedView
@@ -3212,6 +3227,10 @@ package final class StreamCoordinator {
         case .magnify(let phase, _, _, _), .rotate(let phase, _, _, _): guard phase == .began else { return }; needsFocus = false
         case .key(_, let down, _): guard down else { return }; needsFocus = true
         case .text: needsFocus = true
+        case .button(_, let down, _, _): guard down else { return }; needsFocus = true   // a mouse's other button, as a click
+        case .mouseButton(_, let down): guard down else { return }; needsFocus = true   // the mouse as it is: a click
+        case .mouseWheel: needsFocus = false
+        case .mouseMove: return
         }
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastRaiseCheck > 0.5 else { return }     // a burst of keys or scroll ticks is one check
@@ -3324,7 +3343,7 @@ package final class StreamCoordinator {
         guard let rect = currentSourceRect() else { return nil }
         switch event {
         case .pointer(_, let x, let y), .scroll(let x, let y, _, _), .scrollGesture(_, let x, let y),
-             .magnify(_, let x, let y, _), .rotate(_, let x, let y, _):
+             .magnify(_, let x, let y, _), .rotate(_, let x, let y, _), .button(_, _, let x, let y):
             return InputLanding.point(x: x, y: y, in: rect, displayScale: streamDisplayScale)
         default: return nil
         }
@@ -3962,13 +3981,14 @@ package final class StreamCoordinator {
         lookAtOutputMute()
     }
 
-    /// Play sound only on the device: this Mac's output muted while the sound plays on a device (the switch, Send Audio,
-    /// the devices that play it, the pipeline capturing without a problem, not quitting), back after (OutputMute). From
-    /// every change of the sound's status or its devices' count (`showAudio`), a change of either switch (`adopt`), and Quit.
+    /// Play sound only on the device: this Mac's output muted while a device is sent the sound (the switch, Send Audio, the
+    /// devices sent it; a device's own Play Sound off counts too, and the capture running or not, a lock stops it: this Mac
+    /// stays silent while a device is connected, so no one at it notices; Yoonseok, 2026-12-14), and after the last device
+    /// while this Mac stays locked; never while quitting; back after (OutputMute). From every change of the sound's status
+    /// or its devices' count (`showAudio`), a change of either switch (`adopt`), a lock or unlock (`lockChanged`), and Quit.
     private func lookAtOutputMute() {
-        let s = audio.status
         outputMute.look(on: config.soundOnlyOnDevice, sendAudio: config.sendAudio, listeners: audioListeners,
-                        capturing: s?.capturing == true && s?.problem == nil, quitting: shuttingDown)
+                        locked: lockReading.locked, quitting: shuttingDown)
     }
 
     // MARK: Virtual display lifecycle
@@ -4693,6 +4713,7 @@ package final class StreamCoordinator {
         let vd = d.displayID
         let wasMain = CGMainDisplayID()
         let wasName = Self.screenName(wasMain)
+        if Self.blankByMirror, beginMirror(of: vd, wasMain: wasMain, wasName: wasName) { return }
         // Moved first, in the coordinates the arrangement goes back to, so each home is where its window was.
         let moved = bringRealScreenWindows(onto: vd)
         guard let origins = BlankMacScreen.origins(Self.liveDisplays(), mainAt: vd) else { return }
@@ -4715,6 +4736,62 @@ package final class StreamCoordinator {
         Task { @MainActor in await self.catalog.refreshWindows() }   // the stops' frames and order, at once
     }
 
+    /// The mirror trial's begin: every real screen a mirror of the Virtual Desktop `vd` (one reconfiguration, for the login
+    /// session), so macOS has one desktop and the Virtual Desktop is it (the main display, the menu bar, the Dock, every
+    /// window and every new one), then each real screen's colour table black (`blackMirrors`), again every second. False
+    /// when macOS refuses the mirror: the caller goes on as without the trial.
+    private func beginMirror(of vd: CGDirectDisplayID, wasMain: UInt32, wasName: String) -> Bool {
+        let screens = Self.liveDisplays(screensOnly: true).map(\.id).filter { $0 != vd }
+        guard !screens.isEmpty else { return false }
+        blankArranged = (wasMain, vd)      // before the change, as the arrangement's
+        let outcome = DisplayArrange.apply(.mirror(screens, of: vd))
+        guard outcome.error == .success else {
+            blankArranged = nil
+            print("Blank Mac screen (mirror trial): the mirror was \(outcome.words); going on without the mirror.")
+            return false
+        }
+        print("Blank Mac screen (mirror trial): the mirror was made \(outcome.words).")
+        blankMirrored = screens
+        blackMirrors()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in self?.blackMirrors() }
+        timer.resume()
+        blankGammaTimer = timer
+        print("Blank Mac screen (mirror trial): \(screens.map(Self.screenName).joined(separator: ", ")) mirror\(screens.count == 1 ? "s" : "") the Virtual Desktop and show\(screens.count == 1 ? "s" : "") black (was main: \(wasName)); main display now: \(CGMainDisplayID() == vd ? "the Virtual Desktop" : Self.screenName(CGMainDisplayID())).")
+        Task { @MainActor in await self.catalog.refreshWindows() }
+        return true
+    }
+
+    /// Each mirrored real screen's colour table all black: its panel shows black, the picture captured is untouched.
+    private func blackMirrors() {
+        for id in blankMirrored {
+            let err = CGSetDisplayTransferByFormula(id, 0, 0, 1, 0, 0, 1, 0, 0, 1)
+            if err != .success, !blankGammaSaid {
+                blankGammaSaid = true
+                print("Blank Mac screen (mirror trial): \(Self.screenName(id)) did not take the black colour table (error \(err.rawValue)); it shows the desktop.")
+            }
+        }
+    }
+    private var blankGammaSaid = false
+
+    /// The mirror trial's end: the colour tables back, the mirrors undone. True when it was mirrored.
+    private func endMirror(why: String) -> Bool {
+        guard !blankMirrored.isEmpty else { return false }
+        blankGammaTimer?.cancel()
+        blankGammaTimer = nil
+        blankGammaSaid = false
+        let screens = blankMirrored
+        blankMirrored = []
+        CGDisplayRestoreColorSyncSettings()
+        let outcome = DisplayArrange.apply(.unmirror(screens))
+        let err = outcome.error
+        print(err == .success
+              ? "Blank Mac screen (mirror trial): the mirror is undone and the screens show again (\(why))."
+              : "Blank Mac screen (mirror trial): macOS did not undo the mirror (error \(err.rawValue)); it goes with the Virtual Desktop (\(why)).")
+        return true
+    }
+
     /// The main display back (BlankMacScreen.mainBack: the one that was, else the first real screen), `why` in its line;
     /// true when the arrangement changed (the caller may wait for AppKit's screens). Nothing when Sill arranged nothing.
     @discardableResult
@@ -4722,6 +4799,7 @@ package final class StreamCoordinator {
         blankDry = false
         guard let arranged = blankArranged else { return false }
         blankArranged = nil
+        if endMirror(why: why) { return true }   // the mirror trial: macOS makes a real screen main as the mirror ends
         let live = Self.liveDisplays(screensOnly: true)
         // The real screens in the stops' order where the last look has them, else as CoreGraphics lists them.
         let ordered = catalog.desktopCandidates.map(\.id).filter { id in live.contains { $0.id == id } }
@@ -4795,20 +4873,11 @@ package final class StreamCoordinator {
     /// One reconfiguration of the displays' origins, without the fade, for the login session (`.forSession`; it was `.forAppOnly`, which macOS refused: macOS puts
     /// the arrangement back when Sill's process ends, a crash or a kill included). The error, `.success` when done.
     private static func configureOrigins(_ origins: [UInt32: CGPoint]) -> CGError {
-        var config: CGDisplayConfigRef?
-        var err = CGBeginDisplayConfiguration(&config)
-        guard err == .success, let config else { return err }
-        _ = CGConfigureDisplayFadeEffect(config, 0, 0, 0, 0, 0)
-        for (id, p) in origins.sorted(by: { $0.key < $1.key }) {
-            err = CGConfigureDisplayOrigin(config, id, Int32(p.x.rounded()), Int32(p.y.rounded()))
-            if err != .success { _ = CGCancelDisplayConfiguration(config); return err }
-        }
-        // `.forSession`, not `.forAppOnly`: macOS answered every `.forAppOnly` arrangement with error 1006 (not
-        // implemented) on 2026-12-13, so the Virtual Desktop never became main and new windows opened on the blacked-out
-        // built-in screen. The session's end puts the old main display back (`endBlank`), and a Sill that crashes takes
-        // its virtual display with it, so macOS picks a real screen as main again by itself.
-        err = CGCompleteDisplayConfiguration(config, .forSession)
-        return err
+        // Asked by Sill itself, and when macOS refuses (error 1006 since 2026-12-13), through a helper process
+        // (DisplayArrange), for the login session.
+        let outcome = DisplayArrange.apply(.origins(origins))
+        print("Blank Mac screen: the displays' arrangement, \(outcome.words).")
+        return outcome.error
     }
 
     /// A display's name for the log (NSScreen's, cleaned), else "display 3".
@@ -5677,6 +5746,9 @@ package final class StreamCoordinator {
         case .scroll, .scrollGesture, .magnify, .rotate: return .scroll
         case .key(_, let down, _): return down ? .keyDown : .keyUp
         case .text: return .text
+        case .button(_, let down, _, _), .mouseButton(_, let down): return down ? .buttonDown : .buttonUp
+        case .mouseMove: return .pointerMove
+        case .mouseWheel: return .scroll
         }
     }
 
@@ -5731,6 +5803,8 @@ package final class StreamCoordinator {
         // This host takes a two-finger pinch and turn as the Mac's own trackpad gestures (PinchGestures), so a
         // device whose Pinch is Zoom on ‹Mac› sends them.
         list.pinch = Pinch.generation
+        // This host posts a mouse's buttons beyond left and right, by number, as the Mac's own (InputInjector), so a device sends them.
+        list.buttons = MouseButtons.rawGeneration
         // This host repeats a device's held key (KeyRepeat), so a device sends it a hardware keyboard's
         // characters as keys.
         list.keyRepeat = KeyRepeat.generation

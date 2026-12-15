@@ -229,6 +229,21 @@ public struct Goodbye: Codable, Sendable, Equatable {
     }
 
     public static let removed = "removed", remoteOff = "remoteOff", internetOff = "internetOff", quit = "quit", busy = "busy"
+    /// This fork (Yoonseok, 2026-12-14: "allow only one connection. latest connection disconnect the existing one"):
+    /// another device connected, so this one is let go. A reason no device knows by name, so each shows `message` and
+    /// goes by `reconnect` (GoodbyePolicy's notice): false, or the two devices would take the Mac from each other for good.
+    public static let replaced = "replaced"
+    public static func replacedBy(_ newcomer: String) -> Goodbye {
+        Goodbye(reason: replaced, message: "\(newcomer.isEmpty ? "Another device" : newcomer) connected to this Mac, which serves one device at a time. Tap it to take it back.",
+                reconnect: false)
+    }
+    /// Whether a device that connects takes the Mac from a session already there: every session but its own other
+    /// connection (the same key: a move between Wi-Fi, the cable and the remote door, which the device closes itself).
+    /// A session without a key (the plain home door) is never taken for the same device.
+    public static func replaces(newcomer: Data?, existing: Data?) -> Bool {
+        guard let newcomer, let existing else { return true }
+        return newcomer != existing
+    }
     /// Require pairing was turned on while this unpaired device was connected at home.
     public static let pairingRequired = "pairingRequired"
     /// The host no longer serves this device's version: update it (DeviceGate).

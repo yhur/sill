@@ -551,3 +551,211 @@ corners, maps onto the desktop (`mouseMoved`), and a press anywhere in the windo
 press on as a finger's touch (`.direct`, no buttons), told apart by landing within 2 pt of the last live hover's place;
 the hover that a press ends may carry a bogus place, which made every second click a finger's (683 pt off), so only
 `.began`/`.changed` hovers and a drag's moves set it. The finger trackpad is unchanged.
+
+## Code review fixes (2026-12-14)
+
+A code review of the branch (Mac and devices, `2392d06a..572e451e`) found seven bugs and stale comments; six fixed, one kept by choice:
+- **Muted everywhere: kept on purpose.** The review flagged that a device's own Play Sound off leaves the Mac muted, so
+  no sound plays anywhere. A fix that let the Mac play again was made and taken back the same day (Yoonseok: "I don't want
+  anyone to notice when I'm using it remotely"): the Mac stays silent while a device is sent the sound, whatever its own
+  switch says. The device's footer says so ("…stays silent too").
+- **A failed mute never tried again.** `saidCannot` was cleared only by a release that ran, and an idle `again()` ran none:
+  it now calls `State.idle()`.
+- **A crash's leftover taken as the person's mute.** A device the record named but launch could not reach, seen again still
+  muted, is Sill's mute: held as Sill's while the sound plays, unmuted at once otherwise; seen playing, it leaves the record.
+  `again()` looks while leftovers wait.
+- **The hang watchdog** opens Sill again before it touches Core Audio, so a HAL hang cannot keep Sill closed.
+- **The mouse on the on-screen trackpad** catches the cursor up (`catchUp`) before its press, as a finger's click does.
+- **A press whose end never came** no longer leaves the Mac's button down: the press is held strongly, `mouseLost` lets go
+  (a reset of `WindowMouseClicks` in the middle, the pad leaving its window, a new press over an ended one), and a landing
+  is decided afresh, so a stale id at a reused address is never taken for the mouse.
+- **Apple Pencil hover** (M2 iPads on) never moves the Mac's pointer: the window's hover takes direct and pointer touches only.
+- Comments that still said the Mac's own screen is not darkened now say it is; DarkenPolicy's `plain` count stays, 0 today.
+- **The Mac's speakers at its lock screen.** A lock stops the capture ("Audio stopped: this Mac is locked"), and `wanted`
+  needed the capture, so 3 s after ⌃⌘Q at the Mac its speakers played again at the lock screen (Sill.log, 08:33–08:34).
+  Yoonseok: the lock screen is good, the sound coming back to the Mac is not. `wanted` no longer needs the capture: the
+  Mac stays muted while a device is sent the sound, and, once none is, while the Mac stays locked (or off console) with a
+  device Sill muted held, so its sound comes back only at an unlock. `lockChanged` looks at each lock and unlock.
+- **Locked when the device leaves.** Yoonseok: "when disconnecting or switching to other app on iphone, the desktop should
+  stay not logged on". `HostConfig.app.lockAfterSession` is on in this fork (a saved key wins): the last device leaving
+  starts the lock's wait (30 s, Wait before locking), the black holds until the lock screen is up (DarkenPolicy rule 6),
+  and a key or click at the Mac in the wait locks at once.
+
+## Every mouse button to the Mac (2026-12-14)
+
+Yoonseok: "can we pass all mouse buttons natively?", so the Mac's own remapper (his Mousesmith, a session-level CGEventTap
+on buttons 1–5, which skips only its own synthetic events) gives them their meaning, back and forward swapped and the
+forward button's hold-and-move gestures included. Logged on yPhone: AssistiveTouch hands a mouse's other buttons on as a
+pointer's touch (`.indirectPointer`) whose event's `buttonMask` names the button, 4 (`.button(3)`) the wheel's click, 8
+back, 16 forward, 32 (button 6) the MX Master 3S's thumb button, with an MX Master 3S over Bolt and an MX Master 2S over
+Bluetooth alike; an ordinary click is a finger's touch, mask 0. Its SmartShift button reports nothing (the mouse keeps it
+for the wheel's mode). Before this, each was taken as the mouse and sent as a left click.
+- The wire: `InputEvent.button(number, down:, x:, y:)`, any number a mouse reports (3…32, `MouseButtons.numbers`), and
+  `WindowList.buttons` (1, `MouseButtons.generation`); a device sends it only to a host that says it takes it
+  (`StreamClient.sendInput`). Sill names no button: it passes each by number, and whatever runs on the Mac gives it its
+  meaning (Yoonseok: "SILL doesn't need to know mousesmith. just pass to the mac"). Any number held at once, on both sides
+  (Yoonseok: "remove the limit, make it transparent"): the phone sends each button the event names as it goes down and up,
+  on a touch of its own or on a left or right press (`TrackpadView.otherPress`, `otherSet`); the Mac keeps each button's
+  own state (`InputInjector.others`), a move while any is held dragging with the lowest. Kept: an up goes only for a
+  button that is down when the input has nowhere to land or its device is revoked, everything held comes up when a device
+  leaves revoked or the host quits, and nothing goes to a Mac that does not say it takes them. A first version with a case per button
+  (middle, back, forward, 6) was replaced the same day, before any build left this Mac.
+- The Mac (InputInjector's `otherButton`): otherMouseDown/Up with the button's number, a move while one is held otherMouseDragged; one at
+  a time; under the same rules as left and right (DroppedInput, RevokedInput, `releaseAll`), so none is left down.
+- The phone (TrackpadView's `otherPress`): the button at the pointer, its travel while held, its up at the end or when lost.
+- Out of reach: the SmartShift button, the thumb wheel and the wheel mode (HID++ to the mouse, which is paired with the
+  phone; the thumb button turned out to reach the phone as button 6), and a mouse with AssistiveTouch off (Yoonseok: leave it out; he uses AssistiveTouch for the trackpad too).
+
+## The mouse as it is (2026-12-14)
+
+Yoonseok, 2026-12-14: "don't ever capture, interpret and act on it, rather just send them all to mac without doing
+anything on the ipad if it is mouse event". GameController reports a mouse before iOS makes a pointer or touches of it
+(GCMouse), so the device sends what it reports and the Mac does the rest.
+
+- **The wire.** `InputEvent.mouseMove(dx:dy:)` (the mouse's travel, x right, y up), `.mouseButton(n, down:)` (1 left, 2
+  right, 3 the wheel's click, 4 and up the rest; pressed where the Mac's pointer is), `.mouseWheel(dx:dy:)` (lines, up
+  positive). Only to a host whose window list says `buttons` 2 (`MouseButtons.rawGeneration`).
+- **The Mac** (Sources/SillHost/RawMouse.swift, pure; InputInjector's `rawMove`, `rawButton`, `rawWheel`): its pointer
+  moves by the travel from where it is, sped up for a quick one (`RawMouse.travel`; `rawMouseGain` in Sill's defaults,
+  1.0), held to the streamed rectangle, a drag while a button is down; buttons 1 and 2 as the pointer's, 3 and up as
+  `otherButton`; the wheel as a line wheel event, turned around while the Mac scrolls naturally. The safety rules know
+  the new buttons (DroppedInput, RevokedInput).
+- **The device** (iOSClient/RawMouse.swift): on while a GCMouse is connected and the Mac takes it. An iPad asks for the
+  pointer lock (PointerLock) and every pointer touch, hover and wheel event is left alone (TrackpadView, InputOverlay).
+  **Not yet tried on the iPad.**
+- **An iPhone cannot pass the whole mouse** (yPhone, iOS 27.2, an MX Master 3S on Bolt, logged with a catch-all on every
+  control and the buttons' state read twice a second): with AssistiveTouch off GameController connects the mouse and
+  delivers nothing; with it on, its travel and its right, back and forward buttons, never the left button, the wheel
+  or its click, and it has no control for the thumb button. So on an iPhone (`RawMouse.movesOnly`) the travel is
+  GCMouse's and every button and the wheel are AssistiveTouch's, each from one source so none goes twice: a tap is read
+  only as "button N down or up" and sent as `.mouseButton` (where it landed is ignored), and the wheel is a pan that
+  takes scroll events on the whole window (`handleMouseWheel`, `Sill.wheelPointsPerLine`, 10) sent as `.mouseWheel`.
+  The left tap is still told from a finger by landing on AssistiveTouch's pointer (`isMouse`): iOS gives no better.
+  Yoonseok on yPhone: "all button seems working", then the wheel "scrolls ok for me".
+
+## Backlog
+
+- **The Virtual Desktop never becomes the main display (error 1006).** Every session since 2026-12-13 09:00 (69 in
+  Sill.log by 2026-12-14 10:00, not one success): `configureOrigins`' arrangement is refused with kCGErrorNotImplemented,
+  first as `.forAppOnly`, then as `.forSession` (2392d06a). So the built-in screen stays main under the black: the menu
+  bar, the Dock and every window opened after the session's start land there, unseen. Next: log which display and which
+  call refuses; try other ways to make it main (`.permanently` only with Yoonseok's OK: a crash could leave the saved
+  arrangement changed); and, whatever macOS says, move a window that appears on a blacked-out screen onto the Virtual
+  Desktop as it appears. With that, Extended Display on the iPad (Yoonseok, 2026-12-14: the monitor on the Virtual
+  Desktop, the iPad a second screen below it by default, movable in Settings, one pointer across both) can use a second
+  virtual display sized to the iPad; the probe G0 (docs/steps/2026-11-18-privacy-darken.md, step 1) found windows under
+  the black keep drawing, so the built-in screen is the other choice.
+- **The iPad Pro 2018 feels slower than the iPhone 15 Pro (2026-12-14).** Its app is the optimized Release build
+  (`-O -whole-module-optimization`). Sill.log: on the Dell at 3840×2160 the Mac's hardware encoder took about 50 ms a
+  frame (about 20 fps of 45 to 57 captured) through the iPad's sessions; the iPhone's at the same size took 29 ms at
+  times (about 30 fps) and 50 ms at others, so the encoder at 4K is the first limit. Why it takes 50 ms rather than 29
+  is not known (a YouTube video playing on the Mac uses the same media hardware: a guess). On the iPad's own screen
+  (2700×1780, 120 Hz, 30 Mbps) the round trip rose from about 10 ms to 300 to 970 ms with frames late: its Wi-Fi.
+- **The sound breaks on the iPad while its Bluetooth mouse moves (2026-12-14).** Not yet tied: the log shows round-trip
+  spikes and the sound 22 to 185 ms behind, not matched to the moves. Likely: Wi-Fi and Bluetooth share the iPad's
+  radio. Test: still for 15 s, moving for 15 s, and the client lines matched to them; if it is the radio, the MX Master
+  3S's Bolt receiver on a USB-C adapter avoids Bluetooth.
+
+## Mirror trial (2026-12-14)
+
+Yoonseok, 2026-12-14, about macOS's High Performance screen sharing: "it somehow seems to replace the current desktop
+with it and place all app on it. it this can be implemented here, then the extended display scenario for the iPad seems
+clearer", then "build the trial switch now". A switch for Sill.app only, off by default:
+`defaults write com.tosshub.sill.mac blankByMirror -bool true` (read at each begin; `-bool false` or `defaults delete`
+turns it off).
+
+- **On** (`beginMirror`, in place of the windows' move and `configureOrigins`, which macOS refuses with 1006, see
+  Backlog): every real screen is made a mirror of the Virtual Desktop (CGConfigureDisplayMirrorOfDisplay, `.forSession`),
+  so macOS has one desktop and the Virtual Desktop is it; then each real screen's colour table is set black
+  (CGSetDisplayTransferByFormula, all zero), again every second (`blackMirrors`), so its panel shows black and the
+  picture captured is untouched. macOS refusing the mirror: one line, and the old arrangement goes on.
+- **The end** (`endMirror`, first in `endBlank`): the colour tables back (CGDisplayRestoreColorSyncSettings), the mirrors
+  undone. A crash or a kill: the Virtual Desktop goes with the process, so the mirror ends, and macOS puts the colour
+  tables back as the process ends.
+- **To find out live**: whether macOS takes the mirror; whether the main display is the Virtual Desktop then; whether new
+  windows open on it; whether the panel stays black (Night Shift, True Tone, a display change); whether the sound still
+  plays (it is built on a real screen, `WindowCatalog.audioDisplay`, which is a mirror now); what the black windows of
+  the darkening do over a mirrored screen; the lock screen, which the black panel hides from a person at the Mac.
+- Not built: the lock screen shown at the Mac while no device is connected; Extended Display's second virtual display.
+
+### Error 1006 found, and the trial's first live session (2026-12-14, 13:10)
+
+- **The cause of 1006**: `CGConfigureDisplayFadeEffect` in the change. The same no-op change (the main display's origin
+  where it is) completes with 0 without that call and with 1006 with it, in a bare tool and in Sill alike. Ruled out
+  first, each by a test: the thread, a registered reconfiguration callback, owning the virtual display, the hardened
+  runtime, the signing identity, the bundle and its id. The call is gone (`DisplayArrange.ask`); every display change is
+  `DisplayArrange`'s now (origins, mirror, unmirror), with a helper process (`Sill --display-change ‹spec›`) as a second
+  try, built while the owner of the virtual display was the suspect and kept.
+- **So the Backlog's 1006 item is solved in the code**: with the trial's switch off, `configureOrigins` should make the
+  Virtual Desktop main again. Not yet seen live with the switch off.
+- **The trial, live** (iPhone, 13:10:02): "the mirror was made by Sill itself", display 1 mirrors 122, the main display
+  is the Virtual Desktop at 0,0, the built-in's colour table reads all zero and the Virtual Desktop's untouched, the
+  picture and the sound go on (30 fps, sound captured and sent). Not yet checked by a person: the panel black to the
+  eye, a new window's place, the end of the session (unmirror, colours back), a lock, an attached real monitor.
+
+## One device at a time (2026-12-14)
+
+Yoonseok: "allow only one connection. latest connection disconnect the existing one". At a device's first hello
+(`StreamServer.took`) every other session gets a goodbye "replaced" and is closed, as a removed one is (revoked first).
+Not its own other connection (the same key: a move between Wi-Fi, the cable and the remote door; `Goodbye.replaces`).
+The goodbye carries the words and `reconnect: false` (`Goodbye.replacedBy`), since no device knows the reason by name
+(GoodbyePolicy's notice): a device that reconnected would take the Mac back, and the two would go on for good. No
+switch: this fork's rule. Checked in Tests/checks/goodbye; not yet tried with two devices.
+
+## Thumb keyboard (2026-12-14)
+
+Yoonseok: "i want the soft keyboard on th iphone/ipad side to be split into two and transparent so the screen content
+can be seen", "quarter cicle each and thum friendly", "I want the keys rather to have the same size. for examle the
+outer layer may have more keys than other", then a marked-up drawing of the key map and "on press show two more keys
+and the user can swing to the target and release", "the pop up kor/eng and caps should appear right next to the shift
+so teh finger move is minimized".
+
+- iOSClient/ThumbKeyboard.swift: a view on the app's window, above the picture; only its keys take touches. A fan at
+  each bottom corner: the corner key (space, return), then rings of 3, 5, 7 and 9 keys, each key the same size (44 × 56
+  pt at the default reach of 280; smaller where the screen is narrow). On an iPhone in landscape the fan on the Dynamic
+  Island's side starts past it.
+- The map: left, edge to middle: `esc ` Q W E R T - =`, `shift tab A S D F G`, `Z X C V B`, `ctrl opt cmd`; right,
+  middle to edge: `Y U I O P [ ] \ 123`, `H J K L ; ' delete`, `N M , . /`, `cmd opt shift`. 123: digits, arrows,
+  forward delete, home, end, page up and down, F1 to F10.
+- Keys are Mac keys (`InputEvent.key` through `KeyChord`, sent as the key row's): down at the touch, up at its end, so
+  the Mac repeats a held key. A modifier held while another key goes down is a chord; tapped alone it latches for one
+  key, a second tap locks it, a third lets go.
+- The left shift, held: the next key of its ring shows 한/영 and the key outside it caps; the one under the thumb at
+  the release counts. 한/영 sends Control-Space (this Mac's "Select the previous input source"). Caps is the keyboard's
+  own: shift with every letter (a posted Caps Lock key does not surely turn the Mac's on).
+- The switch: Settings, "Thumb Keyboard" (`Sill.thumbKeyboard`, off by default); the Keyboard button then shows this
+  keyboard and iOS's stays down. `Sill.thumbKeyboardReach` and `Sill.thumbKeyboardOpacity` have no controls yet.
+- Not done: the Keyboard button is not lit while it shows; the mouse's clicks on a key; VoiceOver; a check.
+
+## Touch mode in the bar (2026-12-14)
+
+Yoonseok: "i need to access the touchmode(direct touch / trackpad) often, so make it appear right next the font control
+on the control bar on the top". A button before Aa in the landscape bar (StreamScreen's `TopBar`) and the two portrait
+bars (PortraitStreamScreen's `windowBar`, `phoneRow1`, in one of its two empty slots): it shows the mode now ("Touch",
+"Trackpad") and a tap changes it, through the Settings panel's own key (`TouchMode.defaultsKey`). While an external
+display is attached the picture is a trackpad whatever it says (StreamScreen's `touchMode`).
+
+
+### Thumb keyboard: iPad only (2026-12-14)
+
+The user: "apply this keyboard only to ipad". `ThumbKeyboard.offered` is true on an iPad alone; `on` needs it, and
+the Settings row shows only there. An iPhone keeps Apple's keyboard. Compiled, not yet tried on a device.
+
+Later the same day: on an iPad the thumb keyboard is on unless turned off (`ThumbKeyboard.on`, the Settings row's default), so the Keyboard button shows it with no visit to Settings.
+
+The fans moved in from the corners (the user's red arcs on an iPad screenshot: "they don't have to be at the corner"): each fan's corner is `ThumbKeyboard.inset` (88 pt, `Sill.thumbKeyboardInset`) in along both edges. The user also wrote "return" and "space" on the right fan; what they mean is asked, not yet answered.
+
+Aa left the three bars (the user: "I don't need the font control there"); the text scale keeps whatever it was, with no control for it in this fork now.
+
+Three rows of seven (the user, 2026-12-14: "let three lines have the same number of keys and rearrange them … the return
+key needs to be changed to 'space' and place the return key at the right end of 3rd line from the fan tip"): the rings
+are 1, 3, 7, 7, 7; every row key is one size, so the inner row spans 160°, the home row 115°, the outer 89°, each centred
+on the diagonal (`ThumbLayout.span`), and the inset is 100 pt so the inner row fits. Left: `Z X C V B - =` / `⇧ ⇥ A S D F G`
+/ ``esc ` Q W E R T``. Right: `N M , . / \ ⌫` / `H J K L ; ' ⏎` / `Y U I O P [ ]`; both corner keys are space; the right
+modifiers are `⌘ ⇧ 123` (123 took ⌥'s place, my choice). "3rd line from the fan tip" is read as the home row.
+
+Letters centred (the user: "have the alphabets cntered"): each row is one other key, its five letters, one other key. Left: `- Z X C V B =` / `⇧ A S D F G ⇥` / ``esc Q W E R T ` ``. Right: `\ N M , . / ⌫` / `' H J K L ; ⏎` / `[ Y U I O P ]`. The held shift's 한/영 now shows on the A key's place (it goes by position).
+
+Corrected (the user: "meaning for example the top left row should be esc ` Q W E R T"): "centred" meant the letters toward the screen's middle, the other keys at the outer ends. Left: `- = Z X C V B` / `⇧ ⇥ A S D F G` / ``esc ` Q W E R T``. Right: `N M , . / \ ⌫` / `H J K L ; ' ⏎` / `Y U I O P [ ]`.
+
+The keys are a little opaque (a dark backing of 0.35 under the 0.10 white face, `Sill.thumbKeyboardOpacity`) and the labels bold (the user, 2026-12-14).

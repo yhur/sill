@@ -310,11 +310,18 @@ package enum DroppedInput {
     /// button's up when that button is (`leftDown`, `rightDown`). Downs, moves, scrolls, text and a
     /// scroll gesture's boundaries never do (InputInjector's scroll watchdog closes a gesture left
     /// open).
-    package static func stillGoes(_ event: InputEvent, keyDown: (UInt16) -> Bool, leftDown: Bool, rightDown: Bool) -> Bool {
+    /// `otherDown`: whether the mouse's other button with this number (`InputEvent.button`) is down on the Mac, any number
+    /// of them at once.
+    package static func stillGoes(_ event: InputEvent, keyDown: (UInt16) -> Bool, leftDown: Bool, rightDown: Bool,
+                                  otherDown: (Int) -> Bool = { _ in false }) -> Bool {
         switch event {
         case .key(let usage, false, _): return keyDown(usage)
         case .pointer(.leftUp, _, _): return leftDown
         case .pointer(.rightUp, _, _): return rightDown
+        case .button(let n, false, _, _): return otherDown(n)
+        case .mouseButton(1, false): return leftDown
+        case .mouseButton(2, false): return rightDown
+        case .mouseButton(let n, false): return otherDown(n)
         default: return false
         }
     }
@@ -336,6 +343,7 @@ package enum RevokedInput {
     package static func mayLetGo(_ event: InputEvent) -> Bool {
         switch event {
         case .key(_, false, _), .pointer(.leftUp, _, _), .pointer(.rightUp, _, _): return true
+        case .button(_, false, _, _), .mouseButton(_, false): return true
         default: return false
         }
     }
@@ -348,11 +356,16 @@ package enum RevokedInput {
     /// of it. Downs, moves, scrolls and text never go.
     package static func stillGoes(_ event: InputEvent, from device: KeyStrokes.Device,
                                   keyOwner: (UInt16) -> KeyStrokes.Device?,
-                                  leftOwner: KeyStrokes.Device?, rightOwner: KeyStrokes.Device?) -> Bool {
+                                  leftOwner: KeyStrokes.Device?, rightOwner: KeyStrokes.Device?,
+                                  otherOwner: (Int) -> KeyStrokes.Device? = { _ in nil }) -> Bool {
         switch event {
         case .key(let usage, false, _): return keyOwner(usage) == device
         case .pointer(.leftUp, _, _): return leftOwner == device
         case .pointer(.rightUp, _, _): return rightOwner == device
+        case .button(let n, false, _, _): return otherOwner(n) == device
+        case .mouseButton(1, false): return leftOwner == device
+        case .mouseButton(2, false): return rightOwner == device
+        case .mouseButton(let n, false): return otherOwner(n) == device
         default: return false
         }
     }
@@ -368,5 +381,13 @@ package enum RevokedInput {
                                      leftOwner: KeyStrokes.Device?, rightOwner: KeyStrokes.Device?) -> [PointerAction] {
         guard revoked else { return [] }
         return (leftOwner == device ? [.leftUp] : []) + (rightOwner == device ? [.rightUp] : [])
+    }
+
+    /// The same for a mouse's other buttons (`InputEvent.button`, this fork): the numbers of those `device` holds down
+    /// (`held`: each other button down on the Mac and the device that pressed it), in order, to go up as it leaves revoked.
+    package static func otherLetGo(by device: KeyStrokes.Device, revoked: Bool,
+                                   held: [Int: KeyStrokes.Device?]) -> [Int] {
+        guard revoked else { return [] }
+        return held.filter { $0.value == device }.map(\.key).sorted()
     }
 }

@@ -492,7 +492,11 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
 
     /// A mouse's wheel over the picture: plain deltas at the pointer, no gesture around them and no
     /// coast, which the Mac posts as a wheel's.
-    @objc private func handleWheel(_ gesture: UIPanGestureRecognizer) { scroll(gesture, .wheel) }
+    @objc private func handleWheel(_ gesture: UIPanGestureRecognizer) {
+        // The wheel goes to the Mac as it is (RawMouse); an iPhone's is still this one (`movesOnly`).
+        guard !RawMouse.shared.active || RawMouse.shared.movesOnly else { return }
+        scroll(gesture, .wheel)
+    }
 
     /// Where a scroll on the picture comes from: a finger, the iPad's trackpad, or a wheel.
     enum ScrollSource: String {
@@ -861,6 +865,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     /// draws it. Only a Pencil reports a height or a tilt (a trackpad or mouse pointer reads 0 for
     /// both), which is how the two are told apart here.
     @objc private func handleHover(_ gesture: UIHoverGestureRecognizer) {
+        if RawMouse.shared.active, gesture.zOffset == 0, gesture.altitudeAngle == 0 { return }   // the mouse: as it is
         switch gesture.state {
         case .began, .changed:
             if gesture.state == .began { hoverIsPencil = false }
@@ -889,6 +894,11 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         touches.first { $0.type == .pencil || $0.type == .indirectPointer }
     }
 
+    /// The mouse as it is (RawMouse): a pointer's touches go to nothing here, GameController sends the mouse on.
+    private static func mouseLeftAlone(_ touch: UITouch) -> Bool {
+        RawMouse.shared.active && touch.type == .indirectPointer
+    }
+
     /// This device's own pointer after a pointer touch at `at`: the Pencil's position, from
     /// `.pencil`; none for the iPad's own trackpad or mouse, whose pointer iPadOS draws.
     private func ownPointer(_ at: CGPoint?, for touch: UITouch) {
@@ -906,6 +916,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         guard let touch = Self.pointerTouch(in: touches) else {
             super.touchesBegan(touches, with: event); return
         }
+        if Self.mouseLeftAlone(touch) { return }
         pointerBegan(touch, with: event)
     }
 
@@ -913,6 +924,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         guard let touch = Self.pointerTouch(in: touches) else {
             super.touchesMoved(touches, with: event); return
         }
+        if Self.mouseLeftAlone(touch) { return }
         pointerMoved(touch, with: event)
     }
 
@@ -920,6 +932,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         guard let touch = Self.pointerTouch(in: touches) else {
             super.touchesEnded(touches, with: event); return
         }
+        if Self.mouseLeftAlone(touch) { return }
         pointerEnded(touch)
     }
 
@@ -927,6 +940,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
         guard let touch = Self.pointerTouch(in: touches) else {
             super.touchesCancelled(touches, with: event); return
         }
+        if Self.mouseLeftAlone(touch) { return }
         pointerCancelled(touch)
     }
 
@@ -935,7 +949,7 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     /// are the pointer's here as in Direct Touch: the Pencil clicks and drags where it touches, a trackpad's click
     /// where iPadOS's pointer is (TouchMode.taker), each through the path of this view's own touches below.
     func takePointerTouch(_ phase: UITouch.Phase, _ touch: UITouch, with event: UIEvent?) {
-        guard touch.type == .pencil || touch.type == .indirectPointer else { return }
+        guard touch.type == .pencil || touch.type == .indirectPointer, !Self.mouseLeftAlone(touch) else { return }
         switch phase {
         case .began:
             momentum.stop()
@@ -1781,7 +1795,11 @@ final class InputOverlayProxy {
     var onOwnChange: ((Bool) -> Void)?
 
     /// The Keyboard button (and the portrait key row's keyboard cap).
-    func toggleKeyboard() { change("the Keyboard button") { $0.toggled() } }
+    func toggleKeyboard() {
+        // This fork's thumb keyboard, while its switch is on: Sill's own keys over the picture, iOS's keyboard left down.
+        if ThumbKeyboard.on || ThumbKeyboard.shared.shown { ThumbKeyboard.shared.toggle(); return }
+        change("the Keyboard button") { $0.toggled() }
+    }
     /// Takes the keyboard down or puts the person's back, and with it hardware-key forwarding to the
     /// Mac: the overlay forwards keys only while it is first responder. The Settings panel takes it
     /// down while open, so Esc reaches its Done button instead of the Mac, and puts the person's back

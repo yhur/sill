@@ -187,7 +187,7 @@ struct Mac {
             for s in keys.text(from: d) { post(s) }
             for _ in string { log.append(.text); table = 0; real = 0 }   // a character's down, with no flags
             judge("after text")
-        case .pointer, .scroll, .scrollGesture, .magnify, .rotate:
+        case .pointer, .scroll, .scrollGesture, .magnify, .rotate, .button, .mouseMove, .mouseButton, .mouseWheel:
             log.append(.pointer(table))
             let stray = table & (modifierBits | fn) & ~accounted
             if stray != 0 { broken.append("a pointer event carries \(names(stray)), which no key down accounts for") }
@@ -777,6 +777,7 @@ struct Glue {
         case .pointer(.leftUp, _, _): left = false; log.append("left up" + at)
         case .pointer(.rightDown, _, _): right = true; log.append("right down")
         case .pointer(.rightUp, _, _): right = false; log.append("right up" + at)
+        case .button, .mouseMove, .mouseButton, .mouseWheel: log.append("other button")   // a mouse's other buttons (this fork): none in these runs
         case .key(let u, let d, let m):
             for s in keys.key(usage: u, down: d, modifiers: m, from: ObjectIdentifier(c)) ?? [] {
                 log.append("key \(s.virtualKey) \(s.down ? "down" : "up") (\(names(s.flags)))")
@@ -817,6 +818,65 @@ do {
     check(!g.left && !g.right && !g.keys.isDown(uLCmd) && !g.keys.isDown(uC), "nothing down after it")
 }
 // A stray up (nothing down) goes nowhere either.
+// This fork: a mouse's other buttons (InputEvent.button), any number down at once, keep the same rules as left and right
+// (never left down on the Mac).
+do {
+    let down: Set<Int> = [4, 6]
+    let isDown: (Int) -> Bool = { down.contains($0) }
+    check(DroppedInput.stillGoes(.button(4, down: false, x: 0, y: 0), keyDown: { _ in false }, leftDown: false, rightDown: false, otherDown: isDown)
+          && DroppedInput.stillGoes(.button(6, down: false, x: 0, y: 0), keyDown: { _ in false }, leftDown: false, rightDown: false, otherDown: isDown)
+          && !DroppedInput.stillGoes(.button(5, down: false, x: 0, y: 0), keyDown: { _ in false }, leftDown: false, rightDown: false, otherDown: isDown)
+          && !DroppedInput.stillGoes(.button(4, down: false, x: 0, y: 0), keyDown: { _ in false }, leftDown: true, rightDown: true)
+          && !DroppedInput.stillGoes(.button(4, down: true, x: 0, y: 0), keyDown: { _ in false }, leftDown: false, rightDown: false, otherDown: isDown),
+          "a dropped other button's up goes only while that button is down on the Mac, two held at once alike; a down never")
+}
+// The mouse as it is (this fork): its buttons by number keep the same rules, 1 as the left, 2 as the right.
+check(DroppedInput.stillGoes(.mouseButton(1, down: false), keyDown: { _ in false }, leftDown: true, rightDown: false)
+      && !DroppedInput.stillGoes(.mouseButton(1, down: false), keyDown: { _ in false }, leftDown: false, rightDown: true)
+      && DroppedInput.stillGoes(.mouseButton(2, down: false), keyDown: { _ in false }, leftDown: false, rightDown: true)
+      && DroppedInput.stillGoes(.mouseButton(5, down: false), keyDown: { _ in false }, leftDown: false, rightDown: false, otherDown: { $0 == 5 })
+      && !DroppedInput.stillGoes(.mouseButton(5, down: false), keyDown: { _ in false }, leftDown: true, rightDown: true)
+      && !DroppedInput.stillGoes(.mouseButton(1, down: true), keyDown: { _ in false }, leftDown: true, rightDown: true)
+      && !DroppedInput.stillGoes(.mouseMove(dx: 1, dy: 1), keyDown: { _ in true }, leftDown: true, rightDown: true)
+      && !DroppedInput.stillGoes(.mouseWheel(dx: 0, dy: 1), keyDown: { _ in true }, leftDown: true, rightDown: true),
+      "a dropped mouse button's up goes only while that button is down; its down, a move and the wheel never")
+check(RevokedInput.mayLetGo(.mouseButton(1, down: false)) && RevokedInput.mayLetGo(.mouseButton(6, down: false))
+      && !RevokedInput.mayLetGo(.mouseButton(1, down: true)) && !RevokedInput.mayLetGo(.mouseMove(dx: 1, dy: 0))
+      && !RevokedInput.mayLetGo(.mouseWheel(dx: 0, dy: 1)),
+      "a revoked session's mouse button up may let go; its down, a move and the wheel never")
+do {
+    let oa = NSObject(), ob = NSObject()
+    let a = ObjectIdentifier(oa), b = ObjectIdentifier(ob)
+    check(RevokedInput.stillGoes(.mouseButton(1, down: false), from: a, keyOwner: { _ in nil }, leftOwner: a, rightOwner: b)
+          && !RevokedInput.stillGoes(.mouseButton(2, down: false), from: a, keyOwner: { _ in nil }, leftOwner: a, rightOwner: b)
+          && RevokedInput.stillGoes(.mouseButton(4, down: false), from: a, keyOwner: { _ in nil }, leftOwner: nil, rightOwner: nil,
+                                    otherOwner: { $0 == 4 ? a : nil })
+          && !RevokedInput.stillGoes(.mouseButton(4, down: false), from: b, keyOwner: { _ in nil }, leftOwner: nil, rightOwner: nil,
+                                     otherOwner: { $0 == 4 ? a : nil }),
+          "a revoked device lets go only of the mouse buttons it pressed")
+    withExtendedLifetime((oa, ob)) {}
+}
+check([3, 4, 6, 9].allSatisfy { RevokedInput.mayLetGo(.button($0, down: false, x: 0, y: 0)) }
+      && ![3, 4, 6].contains { RevokedInput.mayLetGo(.button($0, down: true, x: 0, y: 0)) },
+      "a revoked session's other button's up may let go; its down never")
+do {
+    let oa = NSObject(), ob = NSObject()
+    let a = ObjectIdentifier(oa), b = ObjectIdentifier(ob)
+    let owners: [Int: KeyStrokes.Device] = [4: a, 6: a, 5: b]
+    let owner: (Int) -> KeyStrokes.Device? = { owners[$0] }
+    check(RevokedInput.stillGoes(.button(6, down: false, x: 0, y: 0), from: a, keyOwner: { _ in nil }, leftOwner: nil, rightOwner: nil, otherOwner: owner)
+          && RevokedInput.stillGoes(.button(4, down: false, x: 0, y: 0), from: a, keyOwner: { _ in nil }, leftOwner: nil, rightOwner: nil, otherOwner: owner)
+          && !RevokedInput.stillGoes(.button(5, down: false, x: 0, y: 0), from: a, keyOwner: { _ in nil }, leftOwner: nil, rightOwner: nil, otherOwner: owner)
+          && !RevokedInput.stillGoes(.button(3, down: false, x: 0, y: 0), from: a, keyOwner: { _ in nil }, leftOwner: nil, rightOwner: nil, otherOwner: owner),
+          "a revoked device lets go only of the other buttons it holds")
+    let held: [Int: KeyStrokes.Device?] = [6: a, 4: a, 5: b]
+    check(RevokedInput.otherLetGo(by: a, revoked: true, held: held) == [4, 6]
+          && RevokedInput.otherLetGo(by: b, revoked: true, held: held) == [5]
+          && RevokedInput.otherLetGo(by: a, revoked: false, held: held).isEmpty
+          && RevokedInput.otherLetGo(by: a, revoked: true, held: [:]).isEmpty,
+          "a revoked device that leaves lets go of every other button it holds, in order")
+    withExtendedLifetime((oa, ob)) {}
+}
 check(!DroppedInput.stillGoes(.pointer(.leftUp, x: 0, y: 0), keyDown: { _ in false }, leftDown: false, rightDown: true)
       && !DroppedInput.stillGoes(.pointer(.rightUp, x: 0, y: 0), keyDown: { _ in false }, leftDown: true, rightDown: false)
       && !DroppedInput.stillGoes(key(uC, false, 0), keyDown: { _ in false }, leftDown: true, rightDown: true)
@@ -919,6 +979,7 @@ struct Board {
         case .pointer(.leftUp, _, _): leftOwner = nil; posted.append(Posted(what: "left up" + at, device: d, up: true, thing: "left"))
         case .pointer(.rightDown, _, _): rightOwner = d; posted.append(Posted(what: "right down", device: d, up: false, thing: "right"))
         case .pointer(.rightUp, _, _): rightOwner = nil; posted.append(Posted(what: "right up" + at, device: d, up: true, thing: "right"))
+        case .button, .mouseMove, .mouseButton, .mouseWheel: posted.append(Posted(what: "other button", device: d, up: false, thing: "other"))   // a mouse's other buttons: none here
         case .key(let u, let down, let m):
             for s in keys.key(usage: u, down: down, modifiers: m, from: d) ?? [] { post(s, for: d) }
         case .text:
@@ -1718,7 +1779,7 @@ struct OldMac {
             log.append(.key(k, isDown, f)); table = f
             if isDown { down[k] = f } else { down[k] = nil }
         case .text: log.append(.text); table = 0
-        case .pointer, .scroll, .scrollGesture, .magnify, .rotate: log.append(.pointer(table))
+        case .pointer, .scroll, .scrollGesture, .magnify, .rotate, .button, .mouseMove, .mouseButton, .mouseWheel: log.append(.pointer(table))
         }
     }
     mutating func send(_ events: [InputEvent]) { for e in events { input(e) } }

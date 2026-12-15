@@ -11,6 +11,22 @@ public enum PointerAction: String, Codable {
     case rightUp
 }
 
+public enum MouseButtons {
+    /// `WindowList.buttons` from a host that takes `InputEvent.button`: a mouse's buttons beyond left and right, by number.
+    public static let generation = 1
+    /// `WindowList.buttons` from a host that also takes the mouse as it is (`InputEvent.mouseMove`, `.mouseButton`,
+    /// `.mouseWheel`): this fork, 2026-12-14.
+    public static let rawGeneration = 2
+    /// Whether a host whose window list says `buttons` takes them.
+    public static func hostTakes(_ buttons: Int?) -> Bool { (buttons ?? 0) >= generation }
+    /// Whether a host whose window list says `buttons` takes the mouse as it is.
+    public static func hostTakesRaw(_ buttons: Int?) -> Bool { (buttons ?? 0) >= rawGeneration }
+    /// The numbers `InputEvent.mouseButton` carries: 1 (left) to 32.
+    public static let rawNumbers = 1...32
+    /// The numbers `InputEvent.button` carries: 3 (the wheel's click) to 32, the most macOS numbers (CGMouseButton 2…31).
+    public static let numbers = 3...32
+}
+
 public enum InputEvent: Codable, Hashable {
     case pointer(PointerAction, x: Double, y: Double)
 
@@ -50,6 +66,28 @@ public enum InputEvent: Codable, Hashable {
     /// turns the other way). Under the same `pinch` as `magnify`, and only while the device's Rotate on
     /// ‹Mac› is on as well. The review of #261, 2026-11-18.
     case rotate(PinchPhase, x: Double, y: Double, degrees: Double)
+
+    /// A mouse's button beyond left and right, by number, at (x, y), as the device reads it (iOS's `UIEvent.buttonMask`):
+    /// 3 the wheel's click, 4 back, 5 forward, 6 and up whatever the mouse reports (an MX Master's thumb button is 6 paired
+    /// with an iPhone). The host posts it as the Mac's own (otherMouseDown/Up with that number, a move while it is held as
+    /// otherMouseDragged), whatever the number means, so a remapper on the Mac gives it its meaning. `number` within
+    /// `MouseButtons.numbers`; a host drops any other. Only to a host whose window list says `buttons` 1 or more
+    /// (`MouseButtons.generation`): an older host cannot decode the case and would drop the message. This fork
+    /// (docs/steps/2026-12-13-desktop-only.md, "Every mouse button to the Mac").
+    case button(Int, down: Bool, x: Double, y: Double)
+
+    /// The mouse as it is (Yoonseok, 2026-12-14: "don't ever capture, interpret and act on it, rather just send them all
+    /// to mac"): what the device's GameController reports of a mouse (GCMouse), sent on untouched, the device acting on
+    /// none of it; the host moves its pointer, presses and scrolls as a mouse of the Mac's own would. Only to a host whose
+    /// window list says `buttons` 2 or more (`MouseButtons.rawGeneration`): an older host cannot decode them.
+    /// - `mouseMove`: the mouse's travel since the last, as GCMouse reports it (its `mouseMovedHandler`, summed over at
+    ///   most a few milliseconds): x to the right, y up.
+    case mouseMove(dx: Double, dy: Double)
+    /// - `mouseButton`: a button down or up, by number: 1 left, 2 right, 3 the wheel's click, 4 and up the rest in
+    ///   GCMouse's order (`MouseButtons.rawNumbers`; a host drops any other). Pressed where the host's pointer is.
+    case mouseButton(Int, down: Bool)
+    /// - `mouseWheel`: the wheel's turn as GCMouse reports it (its `scroll`): x to the right, y up.
+    case mouseWheel(dx: Double, dy: Double)
 }
 
 /// Where a two-finger pinch or turn is (`InputEvent.magnify`, `.rotate`): NSEvent's phases of a gesture.

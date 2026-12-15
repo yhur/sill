@@ -50,6 +50,13 @@ final class InputInjector {
     private var lastMoveArrival: CFTimeInterval = 0   // jitter probe, see apply()
     private var left = ButtonState()
     private var right = ButtonState()
+    /// The mouse's other buttons (`InputEvent.button`: 3 the wheel's click, 4 back, 5 forward, 6 and up), by number, each
+    /// with its own state: any number down at once, as a mouse of the Mac's own.
+    private var others: [Int: ButtonState] = [:]
+    /// The other buttons down now and the device that pressed each.
+    private var othersHeld: [Int: KeyStrokes.Device?] {
+        others.filter { $0.value.isDown }.mapValues(\.owner)
+    }
 
     /// The Mac's pointer (docs/pointer-visibility-plan.md §4.5): told just before each post of a
     /// pointer or scroll event, never after. The network queue reads the pointer while this posts,
@@ -123,11 +130,64 @@ final class InputInjector {
             scrollGesture(phase, at: point(x, y, in: rect))
         case .key(let hidUsage, let down, let modifiers):
             key(hidUsage: hidUsage, down: down, modifiers: modifiers, from: device)
+        case .button(let number, let down, let x, let y):
+            otherButton(number, down: down, at: point(x, y, in: rect), from: device)
         case .magnify(let phase, let x, let y, let amount):
             pinch(.magnify, phase, at: point(x, y, in: rect), value: amount)
         case .rotate(let phase, let x, let y, let degrees):
             pinch(.rotate, phase, at: point(x, y, in: rect), value: degrees)
+        case .mouseMove(let dx, let dy):
+            rawMove(dx: dx, dy: dy, in: rect)
+        case .mouseButton(let number, let down):
+            rawButton(number, down: down, from: device)
+        case .mouseWheel(let dx, let dy):
+            rawWheel(dx: dx, dy: dy)
         }
+    }
+
+    // MARK: The mouse as it is (RawMouse)
+
+    /// The wheel's part line not yet posted (RawMouse.lines).
+    private var rawWheelRemainder = CGVector.zero
+
+    /// The mouse's travel: the Mac's pointer moves by it from where it is, sped up as RawMouse.travel says, held to the
+    /// streamed rectangle (the main display's with none), a drag while a button is down (`pointer`), its travel in the
+    /// event's delta fields as a mouse's own carries it.
+    private func rawMove(dx: Double, dy: Double, in rect: CGRect) {
+        let gain = UserDefaults.standard.object(forKey: "rawMouseGain") as? Double ?? RawMouse.defaultGain
+        let step = RawMouse.travel(dx: dx, dy: dy, gain: gain)
+        guard step != .zero else { return }
+        let now = pointerNow()
+        let bounds = rect.isNull ? CGDisplayBounds(CGMainDisplayID()) : rect
+        let to = RawMouse.held(CGPoint(x: now.x + step.dx, y: now.y + step.dy), to: bounds)
+        pointer(.move, at: to, delta: CGVector(dx: to.x - now.x, dy: to.y - now.y))
+    }
+
+    /// A mouse's button by number where the Mac's pointer is: 1 left and 2 right as the pointer's, 3 and up as the other
+    /// buttons' (`otherButton`); a number outside `MouseButtons.rawNumbers` dropped.
+    private func rawButton(_ number: Int, down: Bool, from device: KeyStrokes.Device) {
+        guard MouseButtons.rawNumbers.contains(number) else { Stats.shared.bump("in.buttonDropped"); return }
+        let at = pointerNow()
+        switch number {
+        case 1: pointer(down ? .leftDown : .leftUp, at: at, from: device)
+        case 2: pointer(down ? .rightDown : .rightUp, at: at, from: device)
+        default: otherButton(number, down: down, at: at, from: device)
+        }
+    }
+
+    /// The wheel's turn as a mouse wheel's lines where the pointer is, turned around while this Mac scrolls naturally (its
+    /// own setting, read each time), as macOS does for a mouse of its own (RawMouse.lines).
+    private func rawWheel(dx: Double, dy: Double) {
+        let natural = UserDefaults(suiteName: UserDefaults.globalDomain)?.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
+        let (w1, w2) = RawMouse.lines(dx: dx, dy: dy, natural: natural, remainder: &rawWheelRemainder)
+        guard w1 != 0 || w2 != 0,
+              let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2,
+                                  wheel1: w1, wheel2: w2, wheel3: 0) else { return }
+        let at = pointerNow()
+        event.location = at
+        watch?.sillMoved(to: at)
+        lastPointerLocation = at
+        if post(event) { Stats.shared.bump("in.wheel") }
     }
 
     /// Where a device's position lands on the Mac: its fraction of `rect`, held to the rectangle's
@@ -291,7 +351,8 @@ final class InputInjector {
 
     /// `device`: whose input it is (nil for the host's own let-go at its end, `releaseAll`); a button's
     /// down makes it the button's owner until its up.
-    private func pointer(_ action: PointerAction, at location: CGPoint, from device: KeyStrokes.Device? = nil) {
+    private func pointer(_ action: PointerAction, at location: CGPoint, from device: KeyStrokes.Device? = nil,
+                         delta: CGVector? = nil) {
         let type: CGEventType
         let button: CGMouseButton
         var clicks: Int64 = 1
@@ -302,6 +363,9 @@ final class InputInjector {
             // text selection and window dragging.
             if left.isDown { type = .leftMouseDragged; button = .left; clicks = left.clicks }
             else if right.isDown { type = .rightMouseDragged; button = .right; clicks = right.clicks }
+            else if let n = othersHeld.keys.min(), let o = others[n] {   // the lowest held, as macOS reports a drag
+                type = .otherMouseDragged; button = Self.cgButton(n); clicks = o.clicks
+            }
             else { type = .mouseMoved; button = .left }
         case .leftDown:
             beginClick(&left, at: location, by: device)
@@ -320,6 +384,10 @@ final class InputInjector {
         guard let event = CGEvent(mouseEventSource: source, mouseType: type,
                                   mouseCursorPosition: location, mouseButton: button) else { return }
         if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: clicks) }
+        if let delta {   // the mouse as it is (`rawMove`): its travel, as a mouse's own event carries it
+            event.setDoubleValueField(.mouseEventDeltaX, value: delta.dx)
+            event.setDoubleValueField(.mouseEventDeltaY, value: delta.dy)
+        }
         // One synthetic "finger": a constant event number keeps a down/drag/up sequence coherent.
         event.setIntegerValueField(.mouseEventNumber, value: 0)
         watch?.sillMoved(to: location)   // before the post (see `watch`); a dry run moves the scripted pointer
@@ -327,11 +395,34 @@ final class InputInjector {
         if post(event) { Stats.shared.bump("in.pointer") }
     }
 
+    /// A mouse's button as Core Graphics numbers it, from 0 (2 the wheel's click, 3 back, 4 forward, and on).
+    private static func cgButton(_ number: Int) -> CGMouseButton { CGMouseButton(rawValue: UInt32(max(3, number) - 1)) ?? .center }
+
+    /// A mouse's button beyond left and right (`InputEvent.button`), by number, posted as the Mac's own: otherMouseDown/Up
+    /// with that number (a move while it is held is otherMouseDragged, `pointer`), whatever it means, so the Mac's own
+    /// remapper gives it its meaning. Any number of them down at once, each posted as it comes, nothing filtered but a
+    /// number outside `MouseButtons.numbers`, which macOS cannot post (dropped).
+    private func otherButton(_ number: Int, down: Bool, at location: CGPoint, from device: KeyStrokes.Device? = nil) {
+        guard MouseButtons.numbers.contains(number) else { Stats.shared.bump("in.buttonDropped"); return }
+        var state = others[number] ?? ButtonState()
+        if down { beginClick(&state, at: location, by: device) } else { state.isDown = false; state.owner = nil }
+        others[number] = state
+        guard let event = CGEvent(mouseEventSource: source, mouseType: down ? .otherMouseDown : .otherMouseUp,
+                                  mouseCursorPosition: location, mouseButton: Self.cgButton(number)) else { return }
+        event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(number - 1))
+        event.setIntegerValueField(.mouseEventClickState, value: state.clicks)
+        event.setIntegerValueField(.mouseEventNumber, value: 0)
+        watch?.sillMoved(to: location)
+        lastPointerLocation = location
+        if post(event) { Stats.shared.bump("in.button") }
+    }
+
     /// Whether this input is the up of a key or a button the Mac has down, which still goes when the
     /// input has nowhere to land (DroppedInput, StreamCoordinator): its down was posted, its up has
     /// not been.
     func isUpOfSomethingDown(_ event: InputEvent) -> Bool {
-        DroppedInput.stillGoes(event, keyDown: keys.isDown, leftDown: left.isDown, rightDown: right.isDown)
+        DroppedInput.stillGoes(event, keyDown: keys.isDown, leftDown: left.isDown, rightDown: right.isDown,
+                               otherDown: { others[$0]?.isDown == true })
     }
 
     /// Whether this input of `device`, a device the Mac no longer serves (its pairing removed, Remote
@@ -340,7 +431,8 @@ final class InputInjector {
     /// (RevokedInput, StreamCoordinator), a button's where the pointer is (`.null`).
     func releasesWhatItHolds(_ event: InputEvent, from device: KeyStrokes.Device) -> Bool {
         RevokedInput.stillGoes(event, from: device, keyOwner: { keys.down[$0] },
-                               leftOwner: left.isDown ? left.owner : nil, rightOwner: right.isDown ? right.owner : nil)
+                               leftOwner: left.isDown ? left.owner : nil, rightOwner: right.isDown ? right.owner : nil,
+                               otherOwner: { n in others[n].flatMap { $0.isDown ? $0.owner : nil } })
     }
 
     private func beginClick(_ state: inout ButtonState, at location: CGPoint, by device: KeyStrokes.Device?) {
@@ -633,6 +725,9 @@ final class InputInjector {
                                                 rightOwner: right.isDown ? right.owner : nil) {
             pointer(action, at: pointerNow())
         }
+        for n in RevokedInput.otherLetGo(by: device, revoked: revoked, held: othersHeld) {
+            otherButton(n, down: false, at: pointerNow())
+        }
     }
 
     /// The host is going: a pinch or a turn a device left open ends (PinchGestures.releaseAll), every key
@@ -645,6 +740,7 @@ final class InputInjector {
         stopRepeating()
         if left.isDown { pointer(.leftUp, at: pointerNow()) }
         if right.isDown { pointer(.rightUp, at: pointerNow()) }
+        for n in othersHeld.keys.sorted() { otherButton(n, down: false, at: pointerNow()) }
     }
 
     /// Shift, control, option and command: the modifiers that change a click or a scroll.

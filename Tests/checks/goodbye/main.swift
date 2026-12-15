@@ -71,4 +71,15 @@ check(out(g("update", "\u{202E}Update\nnow")).text == "Update now", "update's me
 check(out(g("update", " ")).storeLink && out(g("update", " ")).text.hasPrefix("Update Sill on this iPad"), "update, message empty after cleaning")
 check(!out(later).storeLink && !out(g("quit")).storeLink && !out(nil).storeLink && !out(g("")).storeLink, "only update links the App Store")
 print("\(checks) checks, \(failures) failed")
+// This fork: one device at a time. The one let go shows the Mac's words and does not reconnect (or the two would
+// take the Mac from each other for good); a device's own other connection is never let go.
+let replaced = Goodbye.replacedBy("yPad")
+check(replaced.reason == "replaced" && replaced.reconnect == false, "replaced: never reconnects by itself")
+check(out(replaced, saved: true) == O(text: "yPad connected to this Mac, which serves one device at a time. Tap it to take it back.", reconnect: false, remoteAllowed: true, isNotice: true), "replaced: the Mac's words, no reconnect")
+check(out(Goodbye.replacedBy("")).text.hasPrefix("Another device connected"), "replaced, a newcomer without a name")
+check(!GoodbyePolicy.knownReasons.contains(Goodbye.replaced), "replaced is a notice on every device")
+let k1 = Data([1, 2, 3]), k2 = Data([4, 5, 6])
+check(Goodbye.replaces(newcomer: k1, existing: k2), "another device's session is let go")
+check(!Goodbye.replaces(newcomer: k1, existing: k1), "the same device's other connection (a move) is not")
+check(Goodbye.replaces(newcomer: nil, existing: k1) && Goodbye.replaces(newcomer: k1, existing: nil) && Goodbye.replaces(newcomer: nil, existing: nil), "a session without a key is never the same device")
 exit(failures == 0 ? 0 : 1)
