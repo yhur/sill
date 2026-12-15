@@ -183,9 +183,20 @@ private extension StreamClient {
 enum SoloDesktop {
     // 16:9 (Yoonseok, 2026-12-15: "on portrait no monitor mode, keep the 16:9 ratio"), as a monitor's picture is.
     static let width = 1600.0, height = 900.0, scale = 2.0
+    /// Held upright: 4:3 at the same height, 1200 × 900 points (Yoonseok, 2026-12-15: "on portrait mode, make the
+    /// screen 4:3 ratio"), so the picture is taller on the screen and its text larger. A turn makes the Mac's
+    /// Virtual Desktop anew at the other size.
+    static let uprightWidth = 1200.0
+
+    /// Whether the app's window is upright now. Main thread.
+    static var upright: Bool {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.session.role == .windowApplication }
+        return scene?.interfaceOrientation.isPortrait ?? false
+    }
 
     static func viewport(_ v: Viewport) -> Viewport {
         var out = v
+        let width = upright ? uprightWidth : Self.width
         out.width = width
         out.height = height
         out.room = ViewportRoom(width: width, height: height)

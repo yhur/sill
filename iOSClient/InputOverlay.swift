@@ -2740,6 +2740,6 @@ final class ScrollMomentum: NSObject {
 struct KeyboardButtonGate: ViewModifier {
     @ObservedObject private var keyboard = HardwareKeyboardMonitor.shared
     func body(content: Content) -> some View {
-        content.opacity(keyboard.inUse ? 0.35 : 1).disabled(keyboard.inUse)
+        content.opacity(keyboard.inUse ? Palette.greyedOut : 1).disabled(keyboard.inUse)
     }
 }

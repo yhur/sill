@@ -20,6 +20,9 @@ enum Palette {
     static let control = Color(hex: 0x23262C)      // bar buttons, search field, selected row
     static let controlOpen = Color(hex: 0x2C3550)  // a bar button whose thing is showing
     static let accent = Color(hex: 0x9BB7FF)
+    /// A button that takes no tap now (the Keyboard button with a hardware keyboard, the touch mode with a monitor or
+    /// upright): 0.35 until 2026-12-15, when Yoonseok found it "too dim" to notice, then 0.55 ("make them more visible").
+    static let greyedOut = 0.75
     static let text = Color(hex: 0xEEF0F3)
     static let barLabel = Color(hex: 0xC4C9D1)     // the 11pt labels under the bar icons
     static let muted = Color(hex: 0xA4ABB5)        // section headers, window counts, placeholder
@@ -1914,6 +1917,7 @@ private struct MarginButtons: View {
     var settingsOpen = false
     var toggleSettings: (() -> Void)? = nil
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
+    @ObservedObject private var external = ExternalPicture.shared
 
     /// The narrowest right margin that holds them.
     static let least: CGFloat = 36
@@ -1933,10 +1937,15 @@ private struct MarginButtons: View {
             // Both in the right strip, from the top: under the corner's curve and above the sensor housing's middle.
             if right >= MarginButtons.least {
                 let x = geo.size.width - right / 2 - 2
-                icon(TouchMode.stored(touchModeRaw).barSymbol, lit: false,
-                     label: "Touch mode: \(TouchMode.stored(touchModeRaw).title). Tap to change.") {
+                // With a monitor the picture's place is the trackpad whatever is stored: the button says so, greyed and
+                // without a tap (Yoonseok, 2026-12-15: "on landscape with monitor, make it trackpad only with grayed out").
+                let mode = external.active ? TouchMode.trackpad : TouchMode.stored(touchModeRaw)
+                icon(mode.barSymbol, lit: false,
+                     label: external.active ? "Touch mode: \(mode.title), with a display" : "Touch mode: \(mode.title). Tap to change.") {
                     if let sendHome { sendHome() } else { touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue }
                 }
+                .opacity(external.active ? Palette.greyedOut : 1)
+                .disabled(external.active)
                 .position(x: x, y: 32)   // level with the top bar's icons
                 icon("keyboard", lit: keyboardShown, label: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
                      action: toggleKeyboard)
@@ -1986,6 +1995,9 @@ private struct TopBar: View {
     /// dashed square (with a display: nothing on this screen, the trackpad again).
     var sideHomeIsDesktop = true
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
+    @ObservedObject private var external = ExternalPicture.shared
+    /// With a monitor: the trackpad whatever is stored, the button greyed (MarginButtons' note).
+    private var barMode: TouchMode { external.active ? .trackpad : TouchMode.stored(touchModeRaw) }
 
     var body: some View {
         HStack(spacing: metrics.gap) {
@@ -2003,8 +2015,8 @@ private struct TopBar: View {
             if !MarginButtons.shown {
                 // This fork (Yoonseok, 2026-12-14: "i need to access the touchmode(direct touch / trackpad) often"): the touch
                 // mode, where Aa was; a tap changes it, as the Settings panel's control does (TouchMode.defaultsKey).
-                button(open: false, symbol: TouchMode.stored(touchModeRaw).barSymbol, label: TouchMode.stored(touchModeRaw).barLabel,
-                       accessibilityLabel: "Touch mode: \(TouchMode.stored(touchModeRaw).title). Tap to change.",
+                button(open: false, symbol: barMode.barSymbol, label: barMode.barLabel,
+                       accessibilityLabel: external.active ? "Touch mode: \(barMode.title), with a display" : "Touch mode: \(barMode.title). Tap to change.",
                        action: {
                            // An app beside the monitor on this iPhone (SideApp): the button sends it home, and the
                            // trackpad is back (Yoonseok, 2026-12-15).
@@ -2013,6 +2025,8 @@ private struct TopBar: View {
                        if let pickSide, !sideDesktop, client.sideShown != nil { pickSide(nil); return }
                            touchModeRaw = TouchMode.stored(touchModeRaw).other.rawValue
                        })
+                    .opacity(external.active ? Palette.greyedOut : 1)
+                    .disabled(external.active)
 
                 // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
 

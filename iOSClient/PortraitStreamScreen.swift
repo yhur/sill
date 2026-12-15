@@ -123,6 +123,8 @@ struct PortraitMetrics {
     /// each symbol's height (the keyboard's is 15 pt, the gear's 21), as a tab bar's do; Aa's text
     /// gets the same box (`TextScaleControl.iconBox`).
     static let phoneIconBox: CGFloat = 24
+    /// An upright bar button's touch: its icon's box and 6 pt around.
+    static let phoneTouch: CGFloat = 36
 
     /// These metrics with the laptop pose's key row alone above the software keyboard (#215): its caps
     /// `caps` tall, the row's gaps between them, in one row.
@@ -458,7 +460,7 @@ struct PortraitStreamScreen: View {
         return phoneStack(layout, lift: lift, span: span)
             // The rows go up and come back with the keyboard (its own animation carries the frame's reports;
             // this one too a change that `keyboardShown` makes a moment after it).
-            .animation(.easeOut(duration: 0.25), value: [lift.lift, lift.tucked ? 1 : 0])
+            .animation(.easeOut(duration: 0.25), value: [lift.glass ?? -1])
             // The viewport: the picture's pane, or with Larger Picture its whole room (never the pane
             // at the picture's shape, which would hold a window at the shape it has); full screen, the room.
             // Never the lifted room: the Mac resizes nothing for a keyboard.
@@ -484,8 +486,37 @@ struct PortraitStreamScreen: View {
         // picture's frame at its shape in the room left above them.
         // The strip's row is drawn no more (the window thumbnails are cut: docs/steps/2026-12-13-desktop-only.md,
         // "Stage 4"); its rect stays the layout's, empty, so every check of PhonePortraitLayout still holds.
-        let rows: [CGRect] = [lift.row1, lift.keys, lift.trackpad]
-        let rects: [CGRect] = [hidden ? room : lift.frame(video: client.videoSize)] + rows
+        //
+        // This fork (Yoonseok's drawing, 2026-12-15: "modify the portrait like this"; the step file, "Upright: pad, keyboard,
+        // buttons"): the picture, the trackpad right under it, the keyboard's place under that (empty while it is
+        // hidden: "Stays empty"), and one row of buttons at the foot, which rides up to sit on the keyboard while it
+        // shows. No key row ("remove"). Nothing but the buttons moves for the keyboard.
+        typealias L = PhonePortraitLayout
+        let size = layout.size
+        let still = PhoneKeyboardLift(layout, glass: nil, tuck: false)
+        // The row is as tall as its icons' touch, 4 pt above the keyboard and 4 pt under the pad (Yoonseok, 2026-12-15,
+        // of a screenshot: "move the trackpad, keyboard, settings icon closer to the keyboard area and make the
+        // trackpad larger"; it was a 50 pt row, 10 pt from each).
+        let rowHeight = PortraitMetrics.phoneTouch, rowClear: CGFloat = 4
+        let buttonsY = min(size.height - L.bottom - rowHeight, (lift.glass ?? .infinity) - rowClear - rowHeight)
+        let buttonRow = CGRect(x: L.side, y: buttonsY, width: max(0, size.width - 2 * L.side), height: rowHeight)
+        // The pad's foot: above the buttons.
+        // Upright with no monitor the desktop is 4:3 (SoloDesktop; Yoonseok, 2026-12-15: "on portrait mode, make the
+        // screen 4:3 ratio"), and so is its place here: the layout's width, as tall as 4:3 makes it while the pad
+        // keeps its least height.
+        var picture = still.frame(video: client.videoSize)
+        if !external.active {
+            let most = size.height - L.bottom - rowHeight - rowClear - L.minTrackpad - L.underPicture - layout.picture.minY
+            picture = CGRect(x: layout.picture.minX, y: layout.picture.minY, width: layout.picture.width,
+                             height: max(layout.picture.height, min((layout.picture.width * 3 / 4).rounded(.down), most)))
+        }
+        let padTop = max(layout.picture.maxY, picture.maxY) + L.underPicture
+        // (Yoonseok, later the same day: "when the keyboard is hidden on the portrait, make the trackpad bigger to take
+        // that space": the pad reaches down to the buttons wherever they are.)
+        let padFoot = buttonsY - rowClear
+        let pad = CGRect(x: L.side, y: padTop, width: buttonRow.width, height: max(0, padFoot - padTop))
+        let rows: [CGRect] = [buttonRow, pad]
+        let rects: [CGRect] = [hidden ? room : picture] + rows
         return ZStack(alignment: .topLeading) {
             // The swipe in's preview draws the rows with the black they sit on and nothing of the picture's place
             // (RevealCut.phone): the black from the bottom of the picture's room down, so the gap above row 1
@@ -497,11 +528,9 @@ struct PortraitStreamScreen: View {
             }
 
             PhoneRows(size: layout.size, rects: rects) {
-                picturePane(measured: false, keys: ModifierLock.keyRowOnScreen(upright: true, controlsHidden: hidden, rowDisplaced: false))
+                picturePane(measured: false, keys: false)
                 if !hidden {
                     phoneRow1(layout)
-                        .transition(chromeTransition)
-                    keyRow(.phone)
                         .transition(chromeTransition)
                     trackpad(verticalSpan: span)
                         .transition(chromeTransition)
@@ -520,10 +549,13 @@ struct PortraitStreamScreen: View {
     private func phoneRow1(_ layout: PhonePortraitLayout) -> some View {
         let width = layout.buttons[PhonePortraitLayout.Button.apps.rawValue].width
         return HStack(spacing: PhonePortraitLayout.gap) {
-            // No touch-mode button upright (Yoonseok, 2026-12-15: "the Trackpad/Touch control is only relevant to the
-            // landscpe only"): the picture is for looking here, and the pad below is the pointer.
-            Color.clear.frame(width: 2 * width + PhonePortraitLayout.gap, height: layout.row1.height)
-                .accessibilityHidden(true)
+            // The touch mode's place at the row's start (Yoonseok's drawing, 2026-12-15), which upright is the trackpad
+            // alone, with or without a monitor: the button says so, greyed and without a tap ("for the portrait mode,
+            // just trackpad only with grayed out for both with/without monitor"). The picture is for looking.
+            barButton(open: false, symbol: TouchMode.trackpad.barSymbol, label: TouchMode.trackpad.barLabel, width: width,
+                      accessibilityLabel: "Touch mode: \(TouchMode.trackpad.title), upright", action: {})
+                .opacity(Palette.greyedOut)
+                .disabled(true)
 
             // No Aa here in this fork (Yoonseok, 2026-12-14: "I don't need the font control there"); `scaleOpen` stays false.
 
@@ -535,7 +567,22 @@ struct PortraitStreamScreen: View {
                       })
                 .modifier(KeyboardButtonGate())
 
-            settingsButton(width: width)
+            // Tab, the one key of the old row back (Yoonseok, 2026-12-15: "add TAB button next the keyboard icon"): a tap
+            // is the Mac's Tab, down and up, with nothing latched (there is no row to latch it).
+            barButton(open: false, symbol: "arrow.right.to.line", label: "Tab", width: width,
+                      accessibilityLabel: "Tab",
+                      action: { KeyChord.press(HIDKey.tab, with: []).forEach { client.sendFromKeyRow($0) } })
+
+            Spacer(minLength: 0)
+
+            // Its icon as the others', its button narrower (Yoonseok, 2026-12-15: "keep the settings button icon size
+            // but make the touchable area smaller"): at the pad's corner, where a thumb working the pad lands.
+            settingsButton(width: min(width, 50))
+                // In from the edge, where the palm of the hand on the pad rests (Yoonseok, 2026-12-15: "have the
+                // settings icon moved a little bit left so the palm doesn't touch it"; 28 pt was "too left, try 10
+                // points not 28 and start the sensing area 14 points away": the touch ends 4 pt short of its box).
+                // Then "try 6 points not 28 and start the sensing area 10 points away", then 12 (`trimTrailing` 6).
+                .padding(.trailing, 6)
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
         }
@@ -652,7 +699,7 @@ struct PortraitStreamScreen: View {
 
     /// Leave's old slot: Disconnect is the Settings panel's pinned last row now.
     private func settingsButton(width: CGFloat? = nil) -> some View {
-        barButton(open: settingsOpen, symbol: "gearshape", label: "Settings", width: width,
+        barButton(open: settingsOpen, symbol: "gearshape", label: "Settings", width: width, trimTrailing: 6,
                   accessibilityLabel: settingsOpen ? "Close settings" : "Settings for \(client.macName.isEmpty ? "the Mac" : client.macName)",
                   action: { setSettings(!settingsOpen, true) })
     }
@@ -662,24 +709,23 @@ struct PortraitStreamScreen: View {
     /// line, shrinking a little before they would wrap (Bold Text at 320 pt); the row does not grow
     /// with the text size, so at the accessibility sizes a long press shows the button large.
     @ViewBuilder
-    private func barButton(open: Bool, symbol: String, label: String, width: CGFloat? = nil,
+    private func barButton(open: Bool, symbol: String, label: String, width: CGFloat? = nil, trimTrailing: CGFloat = 0,
                            accessibilityLabel: String, action: @escaping () -> Void) -> some View {
         if metrics.phone {
-            BarButton(open: open, width: width ?? metrics.buttonWidth, height: metrics.buttonHeight,
-                      radius: metrics.buttonRadius, accessibilityLabel: accessibilityLabel,
-                      action: action) {
-                VStack(spacing: metrics.buttonSpacing) {
-                    Image(systemName: symbol)
-                        .font(.system(size: metrics.buttonIcon))
-                        .foregroundStyle(open ? Palette.accent : Palette.text)
-                        .frame(height: PortraitMetrics.phoneIconBox)
-                    Text(label)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(open ? Palette.accent : Palette.barLabel)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
+            // The icon alone: no plate behind it and no name under it, and the touch its own box and a little around
+            // (Yoonseok, 2026-12-15: "why do the icons have the halo ... I want the toucheable area the graphics only,
+            // ie smaller"). `width` is the row's old share, unused; VoiceOver and the large-content viewer have the name.
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(.system(size: metrics.buttonIcon))
+                    .foregroundStyle(open ? Palette.accent : Palette.text)
+                    .frame(width: PortraitMetrics.phoneTouch, height: PortraitMetrics.phoneTouch)
+                    // `trimTrailing`: the touch ends that far short of the box's trailing edge (the phone is never
+                    // laid out right to left here: the row is in the screen's own order).
+                    .contentShape(Path(CGRect(x: 0, y: 0, width: PortraitMetrics.phoneTouch - trimTrailing, height: PortraitMetrics.phoneTouch)))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
             .accessibilityShowsLargeContentViewer { Label(label, systemImage: symbol) }
         } else {
             BarButton(open: open, width: width ?? metrics.buttonWidth, height: metrics.buttonHeight,

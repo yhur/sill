@@ -350,3 +350,58 @@ a device that left is followed by the lock at once. A dropped connection the sam
 After the lock at once, his fingerprint at the Mac: "it unlocks and it goes black for a while then come back". The log:
 the mirror was kept through the lock, and at the settled unlock `blackMirrors` made it black again until the Virtual
 Desktop's 5 s after the unlock. Now an unlock with no device connected ends the mirror and releases the Virtual Desktop.
+
+## Upright: pad, keyboard, buttons
+
+Yoonseok's drawing, 2026-12-15 ("modify the portrait like this"), and his answers: the trackpad right under the picture,
+the keyboard's place under it ("Stays empty" while hidden), the buttons at the foot (Touch mode and Keyboard at the
+start, Settings at the end; "Ride above keyboard" while it shows), the key row gone ("remove"), the touch mode "Same as
+landscape". `phoneStack` places these itself (PhonePortraitLayout and PhoneKeyboardLift are as they were, their checks
+too; their row and key rects are unused upright): the pad ends above where the buttons sit on this phone's measured
+keyboard, so only the buttons move. Touch mode upright: Touch lets the picture take the finger (`viewOnly` off),
+Trackpad keeps it for looking. No esc, tab or modifiers upright now. Built; not yet seen on a device.
+
+The same evening, after seeing it: "when the keyboard is hidden on the portrait, make the trackpad bigger to take that
+space". The pad now reaches down to the buttons wherever they are, so it grows when the keyboard hides and shrinks
+when it shows (his first answer, "Stays empty", is replaced).
+
+Touch mode's button, the same evening (Yoonseok: "on landscape with monitor, make it trackpad only with grayed out ...
+and for the portrait mode, just trackpad only with grayed out for both with/without monitor"): with a monitor the bar's
+and the margin's button shows Trackpad, greyed, no tap; upright it is always that, and the picture is for looking again
+(the Touch choice upright, made hours before, is undone). Greyed buttons are at 0.55 now, not 0.35 (`Palette.greyedOut`:
+"the keyboard is too dim").
+
+Upright, Settings' button is 50 pt wide at most, its icon as before (Yoonseok: "keep the settings button icon size but
+make the touchable area smaller").
+
+Greyed buttons at 0.75 (Yoonseok, after 0.55: "the grayed out icons, make them more visible").
+
+Upright, the bar buttons have no names (Yoonseok: "remove the names of all icons"), and the iPhone's orientations gained
+UIInterfaceOrientationPortraitUpsideDown in both configurations (his "USB port is the head"). Whether an iPhone with
+Face ID turns to it is iOS's: older iOS never did. Built; to be tried on his iPhone 15 Pro.
+
+Upright, the bar buttons lost their plates too (Yoonseok: "why do the icons have the halo ... I want the toucheable area
+the graphics only"): the icon alone, a 36 pt touch.
+
+Upside down, second try: the Info.plist key did nothing on his iPhone 15 Pro ("it doesn't turn upside down") and is taken
+out again. `UpsideDown` (SillAppDelegate.swift) reads the device's orientation; with the port up it holds the window
+upright (the delegate's `supportedInterfaceOrientationsFor`) and SillApp turns ContentView half way round. iOS's own
+status bar and software keyboard stay at the wrong end. Built; to be tried.
+
+The upside-down turn is taken out again whole (Yoonseok, after trying it: "remove the up side down fall back"):
+SillAppDelegate.swift and SillApp.swift are as committed. Upright, Settings sits 28 pt in from the row's end ("so the
+palm doesn't touch it").
+
+Settings upright: 10 pt in from the row's end, not 28 ("too left"), its touch ending 14 pt from it.
+
+Then 6 pt in, its touch ending 10 pt from the row's end.
+
+Settings upright: its touch ends 12 pt from the row's end. And "on portrait mode, make the screen 4:3 ratio": with no
+monitor an upright device asks for 1200 x 900 pt at 2x (`SoloDesktop.uprightWidth`; on its side 1600 x 900 as before, so
+a turn makes the Virtual Desktop anew), and `phoneStack` gives the picture a 4:3 place. Built; to be tried.
+
+Upright, from his screenshot with the keyboard up ("move the trackpad, keyboard, settings icon closer to the keyboard
+area and make the trackpad larger"): the button row is 36 pt tall, 4 pt above the keyboard and 4 pt under the pad (it
+was 50, 10 and 10), which gives the pad 26 pt more.
+
+Upright, a Tab button after Keyboard (Yoonseok: "add TAB button next the keyboard icon"): a tap sends Tab down and up.
