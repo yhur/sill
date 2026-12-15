@@ -41,7 +41,7 @@ extension StreamClient {
         macScreenSaid = asks
         // While an external display shows the picture, the Mac sizes to the display, not the pane (ExternalPicture).
         v = ExternalPicture.shared.viewport(v, for: self)
-        if !external, UIDevice.current.userInterfaceIdiom == .phone { v = SoloDesktop.viewport(v) }
+        if !external { v = SoloDesktop.viewport(v) }
         v.macScreen = asks
         // The screen the picture is on (2026-11-25): a Mac makes an iPhone's Virtual Desktop pixel for pixel from it.
         if v.screen == nil { v.screen = Self.screenFacts().flatMap { ViewportBounds.screen($0) } }

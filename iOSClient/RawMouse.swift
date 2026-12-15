@@ -70,7 +70,7 @@ final class RawMouse {
     }
 
     private func refresh() {
-        let want = UIDevice.current.userInterfaceIdiom == .phone && mouse != nil && client?.connected == true
+        let want = mouse != nil && client?.connected == true
             && MouseButtons.hostTakesRaw(client?.hostButtons)
         // The client may be another session's now while `active` stays as it was: the queue's copy follows either way.
         let to = client

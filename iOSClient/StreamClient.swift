@@ -2057,10 +2057,11 @@ final class StreamClient: ObservableObject {
         // No `files`: this fork takes no files from the Mac, so a Mac offers it none (FilePolicy.macOffers).
         return Wire.encode(Hello(appVersion: version, build: build, protocol: SillProtocol.current, device: ClientStatsReporter.deviceName,
                                  audio: AudioCodec.devicePlays, offConsoleView: LockedMac.viewGeneration, macScreen: macScreen,
-                                 // An iPhone shows an app beside the monitor (SideApp, kinds 200–204).
-                                 side: UIDevice.current.userInterfaceIdiom == .phone ? SideApp.generation : nil,
+                                 // An app beside the monitor, or alone without one (SideApp, kinds 200–204): an iPhone's
+                                 // at first, an iPad's too since 2026-12-15.
+                                 side: SideApp.generation,
                                  // An iPhone draws the pointer where the Mac says it is (PointerEcho).
-                                 pointerEcho: UIDevice.current.userInterfaceIdiom == .phone ? PointerEcho.generation : nil))
+                                 pointerEcho: PointerEcho.generation))
     }
 
     /// Whether this device asks for the Mac's own screen now (MacScreen.asks), for the hello: an iPhone whose window is

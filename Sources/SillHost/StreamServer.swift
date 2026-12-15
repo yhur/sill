@@ -1740,9 +1740,12 @@ final class StreamServer {
                 } else if header.kind == .hello {
                     // The device's hello: the first of this connection counts, a second is skipped
                     // without a line. Never a refusal here (see `took`).
+                    // `took` marks it seen itself and acts on the first alone (One device at a time): marked here first, as
+                    // it was until 2026-12-15, no hello that came this way ever counted as a first, and a second device on
+                    // the home network was served beside the first.
                     if !client.helloSeen {
-                        client.helloSeen = true
                         if let hello = Wire.decode(Hello.self, from: payload) { self.took(hello, from: client) }
+                        else { client.helloSeen = true }
                     }
                 } else if header.kind == .pairingWanted && client.route.isRemote {
                     // "Show your pairing code" comes only from a device near the Mac: ignored here.

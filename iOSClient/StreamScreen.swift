@@ -91,11 +91,20 @@ enum DuoLayout {
         default: break
         }
         #endif
-        return UIDevice.current.userInterfaceIdiom == .phone
+        // One arrangement for every device since 2026-12-15 (Yoonseok: "we remove the ipad specific things away and
+        // develop just iphone only code"): an iPad draws the iPhone's, upright and on its side, and runs its code.
+        return true
     }
 
     /// Whether a screen of this size draws the phone's arrangement.
-    static func drawsPhone(_ size: CGSize) -> Bool { of(size) == .outerPortrait && phoneArrangement }
+    /// Whether the bar stays on a device on its side (Yoonseok, 2026-12-15: "for ipad landscape, let's remove left-right
+    /// swipe in and keep the top bar permenent"): an iPad's does, having the room and no margin for the buttons; an
+    /// iPhone's goes away by itself and comes in at a swipe. The one thing asked of the device's kind.
+    static var barStays: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// Any upright window: an iPad's too, at its own size (it was the outer display's shape alone while an iPad kept the
+    /// halves).
+    static func drawsPhone(_ size: CGSize) -> Bool { of(size).isPortrait && phoneArrangement }
 }
 
 // MARK: - Screen
@@ -564,7 +573,7 @@ struct StreamScreen: View {
             .task(id: AutoHide(wanted: layout == .landscape && DuoLayout.phoneArrangement && !external.active,
                                shown: chrome == .shown, allowed: FullScreenPolicy.hideAllowed(fullScreenSituation),
                                keyboard: keyboardShown)) {
-                guard layout == .landscape, DuoLayout.phoneArrangement, !external.active, chrome == .shown, !keyboardShown,
+                guard layout == .landscape, DuoLayout.phoneArrangement, !DuoLayout.barStays, !external.active, chrome == .shown, !keyboardShown,
                       FullScreenPolicy.hideAllowed(fullScreenSituation) else { return }
                 try? await Task.sleep(for: .seconds(autoHideDelay))
                 guard !Task.isCancelled else { return }
@@ -572,7 +581,7 @@ struct StreamScreen: View {
                 if chrome != .shown { autoHidden = true }
                 autoHideDelay = 0.05
             }
-            .onChange(of: layout == .landscape && DuoLayout.phoneArrangement && !external.active, initial: true) { _, solo in
+            .onChange(of: layout == .landscape && DuoLayout.phoneArrangement && !DuoLayout.barStays && !external.active, initial: true) { _, solo in
                 soloLandscape = solo
                 if !solo {
                     sideBarIn = false
@@ -1525,8 +1534,11 @@ struct StreamScreen: View {
         // This iPhone on its side without one ("solo"): the bar is away and comes in over the picture, which never
         // resizes for it; the list has a Desktop item, and a picked app shows alone in the desktop's place.
         let solo = soloLandscape && !preview
-        let sideOffered = (external.active || solo) && client.hostSide && !preview
-        let sideSpace = solo ? room.size : sideRoom
+        // An iPad lists the apps too (Yoonseok, 2026-12-15, of the iPad: "it doesn't show the app list"): with a display
+        // as an iPhone, and without one a picked app shows alone in the desktop's place, its bar staying as it is.
+        let alone = solo || (DuoLayout.barStays && !external.active && !preview)
+        let sideOffered = (external.active || alone) && client.hostSide && !preview
+        let sideSpace = alone ? room.size : sideRoom
         let topBar = TopBar(client: client, metrics: bar,
                             keyboardShown: $keyboardShown,
                             textScale: $textScale, scaleOpen: $scaleOpen,
@@ -1536,12 +1548,12 @@ struct StreamScreen: View {
                             toggleKeyboard: { overlay.toggleKeyboard() },
                             setSettings: { setSettings($0, restoreKeyboard: $1) },
                             pickSide: sideOffered ? { id in
-                                if solo { zoom.reset() }
-                                client.pickSide(id, room: sideSpace, only: solo)
+                                if alone { zoom.reset() }
+                                client.pickSide(id, room: sideSpace, only: alone)
                                 withAnimation(.easeOut(duration: 0.2)) { sideBarIn = false }
                             } : nil,
-                            sideDesktop: true, sideHomeIsDesktop: solo)
-        let sideOn = sideOffered && !solo && client.sideShown != nil
+                            sideDesktop: true, sideHomeIsDesktop: alone)
+        let sideOn = sideOffered && !alone && client.sideShown != nil
         return ZStack(alignment: .top) {
             // The desktop's side stays under the app, covered by it and as it was: its input view keeps the hardware
             // keyboard. Not hidden or closed to touches by SwiftUI: with `allowsHitTesting(false)` the input view gave
@@ -1613,7 +1625,8 @@ struct StreamScreen: View {
             if DuoLayout.phoneArrangement, !preview {
                 MarginButtons(keyboardShown: keyboardShown,
                               toggleKeyboard: { setSettings(false, restoreKeyboard: false); overlay.toggleKeyboard() },
-                              sendHome: nil)
+                              sendHome: nil,
+                              settingsOpen: settingsOpen, toggleSettings: { setSettings(!settingsOpen) })
             }
         }
         .onChange(of: sideOn) { _, on in if !on { sideBarIn = false } }
@@ -1896,6 +1909,10 @@ private struct MarginButtons: View {
     let keyboardShown: Bool
     let toggleKeyboard: () -> Void
     let sendHome: (() -> Void)?
+    /// Settings, at the strip's bottom (Yoonseok, 2026-12-15: "let's move the Settings icon on the bottom of the right
+    /// strip"): the top bar leaves its own out while these show.
+    var settingsOpen = false
+    var toggleSettings: (() -> Void)? = nil
     @AppStorage(TouchMode.defaultsKey) private var touchModeRaw = TouchMode.direct.rawValue
 
     /// The narrowest right margin that holds them.
@@ -1925,6 +1942,11 @@ private struct MarginButtons: View {
                      action: toggleKeyboard)
                     .modifier(KeyboardButtonGate())
                     .position(x: x, y: 82)
+                if let toggleSettings {
+                    icon("gearshape", lit: settingsOpen, label: settingsOpen ? "Close settings" : "Settings",
+                         action: toggleSettings)
+                        .position(x: x, y: geo.size.height - 32)   // as far from the bottom as the first is from the top
+                }
             }
         }
         .ignoresSafeArea()
@@ -2004,12 +2026,15 @@ private struct TopBar: View {
             // The Desktop button was here; this fork streams only the Virtual Desktop, so there is no stop to step to
             // (docs/steps/2026-12-13-desktop-only.md, "Desktop button removed").
 
-            // Leave's old slot: Disconnect is the Settings panel's pinned last row now.
+            // Leave's old slot: Disconnect is the Settings panel's pinned last row now. An iPhone on its side has it at
+            // the bottom of the right margin (MarginButtons).
+            if !MarginButtons.shown {
             button(open: settingsOpen, symbol: "gearshape", label: "Settings",
                    accessibilityLabel: settingsOpen ? "Close settings" : "Settings for \(client.macName.isEmpty ? "the Mac" : client.macName)",
                    action: { setSettings(!settingsOpen, true) })
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
+            }
         }
         .animation(.easeOut(duration: 0.16), value: scaleOpen)
         .frame(height: metrics.height)

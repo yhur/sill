@@ -283,3 +283,30 @@ a raw mouse's does. Others report the same of macOS 27: a window the app asks th
 the drags' number is the down's (Apple's forums, thread 834488; a remapper's fix on Codeberg). On his Mac: with the fix Claude's window moves; back on
 the build before it Claude's did not and VS Code's did, so VS Code was never affected (a custom title bar alone is not
 the cause). The two changes (the number, the travel) were not tried apart.
+
+Settings in the margin (Yoonseok, 2026-12-15: "let's move the Settings icon on the bottom of the right strip"): an iPhone
+on its side has the gear at the bottom of the right margin (MarginButtons), 32 pt from the edge as Trackpad/Touch is
+from the top, and the top bar leaves its own out. Upright, and on an iPad, the bar keeps it.
+
+The app list on an iPad (Yoonseok, 2026-12-15, this build on yPad: "it doesn't show the app list"): an iPad says
+`Hello.side` too and its bar lists the Mac's apps: with a display as an iPhone, without one a picked app shows alone
+(`alone` in StreamScreen's `landscape`), the bar staying where it is. The pointer's echo, the margin buttons and the
+no-monitor Virtual Desktop size stay an iPhone's. Compiled; not yet tried on the iPad.
+
+One code for both (Yoonseok, 2026-12-15, the same hour: "We decided we remove the ipad specific things away and develop
+just iphone only code, so this installation is supposed to have iphone code, but I think the ipad code is still there";
+upright the iPad showed no map on the trackpad, which is the iPhone's upright screen's). `DuoLayout.phoneArrangement` is
+true on every device and `drawsPhone` any upright window, so an iPad draws the iPhone's upright screen and its
+on-its-side one; the mouse as it is (RawMouse), the pointer's echo and the no-monitor Virtual Desktop size are no longer
+asked of the device's kind. The margin buttons still need a right margin, which an iPad has none of, so its bar keeps
+them. Left: a haptic, a keyboard type and the word "iPad". The inner layouts' code is unused now, not removed. Compiled;
+not yet tried on the iPad.
+
+An iPad on its side keeps its bar (Yoonseok, 2026-12-15: "for ipad landscape, let's remove left-right swipe in and keep
+the top bar permenent"): `DuoLayout.barStays`, the one place the device's kind is asked; the bar neither goes by itself
+nor comes in at a swipe there, and a picked app still shows alone without a display. Compiled; not yet tried.
+
+One device at a time did not hold on the home network (Yoonseok, 2026-12-15; the Mac's log: "Streaming to 2 Devices", the
+iPad and the iPhone): a hello that came as a message was marked seen before `took` ran, so `took` never counted it as the
+first and let nobody go. `took` marks it now. The Mac's log after it: the iPhone connected at 17:29:59, the iPad at
+17:30:03, "One device at a time: iPad (iPad8,7) connected, so iPhone (iPhone16,1) ... is disconnected", 1 client since.
