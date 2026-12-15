@@ -275,3 +275,11 @@ The mouse's back and forward did nothing since the mask (Yoonseok, 2026-12-15): 
 remapper answered each (its log: "forward → back"), but the mask kept the remapper's own events out as not Sill's.
 LocalInputMask now lets through every event with a source process; only the keyboard's and trackpad's own have none.
 On his Mac afterwards, Yoonseok: "good. commit".
+
+Claude's window did not move by its title bar from the phone while every other app's did (Yoonseok, 2026-12-15; at the
+Mac itself it moved). Not the mask (off, "no change"). InputInjector posted every pointer event with event number 0;
+now each button down takes a new number that its drags and its up carry, and a move to a place carries its travel as
+a raw mouse's does. Others report the same of macOS 27: a window the app asks the window server to drag moves only when
+the drags' number is the down's (Apple's forums, thread 834488; a remapper's fix on Codeberg). On his Mac: with the fix Claude's window moves; back on
+the build before it Claude's did not and VS Code's did, so VS Code was never affected (a custom title bar alone is not
+the cause). The two changes (the number, the travel) were not tried apart.

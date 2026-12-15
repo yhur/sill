@@ -88,6 +88,12 @@ final class InputInjector {
     private var lastKeyFlags: UInt64 = 0
     /// Where the last pointer event went: a synthetic host's pointer, which it never reads.
     private var lastPointerLocation: CGPoint = .zero
+    /// The event number of the press under way or last made: a new one at each button down, carried by that down, its
+    /// drags and its up, and by the moves after it, as a mouse's own events are numbered. It was a constant 0 until
+    /// 2026-12-15: on macOS 27 a window an app asks the window server to drag (`performDrag(with:)`: Claude's own title
+    /// bar, as Electron's are) did not move then, while windows with the system's title bar did (Yoonseok's Mac; the same
+    /// is reported of other remote desktops on macOS 27, their drags' number not their down's).
+    private var clickNumber: Int64 = 1000
     /// The streamed source's display's own pixel scale (StreamCoordinator sets it as each pipeline
     /// starts; nil for the test pattern): a position lands at most on that display's last pixel row
     /// and column (InputLanding).
@@ -395,9 +401,13 @@ final class InputInjector {
         if let delta {   // the mouse as it is (`rawMove`): its travel, as a mouse's own event carries it
             event.setDoubleValueField(.mouseEventDeltaX, value: delta.dx)
             event.setDoubleValueField(.mouseEventDeltaY, value: delta.dy)
+        } else if action == .move {
+            // A move to a place (a trackpad's, a touch's): its travel since the last one, as a mouse's own carries it.
+            event.setDoubleValueField(.mouseEventDeltaX, value: location.x - lastPointerLocation.x)
+            event.setDoubleValueField(.mouseEventDeltaY, value: location.y - lastPointerLocation.y)
         }
-        // One synthetic "finger": a constant event number keeps a down/drag/up sequence coherent.
-        event.setIntegerValueField(.mouseEventNumber, value: 0)
+        // A down, its drags and its up carry one event number, as a mouse's own do (`clickNumber`).
+        event.setIntegerValueField(.mouseEventNumber, value: clickNumber)
         watch?.sillMoved(to: location)   // before the post (see `watch`); a dry run moves the scripted pointer
         lastPointerLocation = location
         if post(event) { Stats.shared.bump("in.pointer") }
@@ -419,7 +429,7 @@ final class InputInjector {
                                   mouseCursorPosition: location, mouseButton: Self.cgButton(number)) else { return }
         event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(number - 1))
         event.setIntegerValueField(.mouseEventClickState, value: state.clicks)
-        event.setIntegerValueField(.mouseEventNumber, value: 0)
+        event.setIntegerValueField(.mouseEventNumber, value: clickNumber)
         watch?.sillMoved(to: location)
         lastPointerLocation = location
         if post(event) { Stats.shared.bump("in.button") }
@@ -453,6 +463,7 @@ final class InputInjector {
         }
         state.isDown = true
         state.owner = device
+        clickNumber += 1
         state.lastDownAt = now
         state.lastDownPoint = location
     }
