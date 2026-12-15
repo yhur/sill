@@ -4,8 +4,9 @@ import CoreGraphics
 /// This fork (docs/steps/2026-12-15-desktop-iphone.md, "The Mac's own keyboard and trackpad masked"; Yoonseok, 2026-12-15: "the
 /// local keyboar/trackpad should be masked so not entered to the mac while some remote connection is on"): while a
 /// device is connected and the Mac reads unlocked, an active event tap where the keyboard's and trackpad's events enter
-/// the window server keeps every event Sill did not post itself (DarkenPolicy.ownEvent: its tag or its process) from the
-/// Mac: keys, clicks, moves, scrolls, gestures. What passes: ⌃⌘Q, so a person at the Mac can lock it and log in (the
+/// the window server keeps every event of the keyboard's and the trackpad's own from the Mac: keys, clicks, moves,
+/// scrolls, gestures. Sill's own posts pass (DarkenPolicy.ownEvent: its tag or its process), and so does what another
+/// program posts (a source process: a mouse remapper's answer to a button Sill pressed). What passes: ⌃⌘Q, so a person at the Mac can lock it and log in (the
 /// coordinator then lets the device go), a change of ⌃ and ⌘ alone (the shortcut's), and the system's own keys (sound,
 /// brightness, power). Off at the lock screen, so the login takes the keyboard and the trackpad.
 ///
@@ -20,6 +21,8 @@ final class LocalInputMask: @unchecked Sendable {
     private var masking = false
     private var port: CFMachPort?
     private var kept = 0
+    /// The tap's thread alone: other programs' events let through, for the line.
+    private var passed = 0
 
     /// Whether the switch allows it (on unless turned off).
     static var allowed: Bool { UserDefaults.standard.object(forKey: "maskLocalInput") as? Bool ?? true }
@@ -68,8 +71,13 @@ final class LocalInputMask: @unchecked Sendable {
         }
         lock.lock(); let on = masking; lock.unlock()
         guard on else { return false }
+        let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
         if DarkenPolicy.ownEvent(userData: event.getIntegerValueField(.eventSourceUserData),
-                                 sourcePID: event.getIntegerValueField(.eventSourceUnixProcessID), ownPID: Int64(getpid())) { return false }
+                                 sourcePID: sourcePID, ownPID: Int64(getpid())) { return false }
+        // An event another program posted (its process is the source; the keyboard's and trackpad's own have none): a
+        // remapper's answer to a button Sill pressed for the device, as the Mac's own back and forward are (the mouse's
+        // back and forward did nothing while this kept them out, 2026-12-15). Nobody at the Mac made it.
+        if sourcePID != 0 { passed &+= 1; return false }
         if Self.passes(type: type.rawValue, key: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags.rawValue) { return false }
         lock.lock(); kept += 1; lock.unlock()
         return true

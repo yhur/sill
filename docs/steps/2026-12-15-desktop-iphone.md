@@ -270,3 +270,8 @@ Later the same day (Yoonseok: "ok. go. and make the mouse pointer arrow bigger")
   takes the echo. Shown alone, the Mac's fractions are the app's picture's and the sprite is drawn there.
 - The sprite is drawn 1.6 times the Mac's size (HEVCDisplayView's `pointerScale`).
 On his iPhone, Yoonseok: "good. commit".
+
+The mouse's back and forward did nothing since the mask (Yoonseok, 2026-12-15): the Mac got them (`in.button`) and his
+remapper answered each (its log: "forward → back"), but the mask kept the remapper's own events out as not Sill's.
+LocalInputMask now lets through every event with a source process; only the keyboard's and trackpad's own have none.
+On his Mac afterwards, Yoonseok: "good. commit".
