@@ -6165,7 +6165,8 @@ extension StreamCoordinator {
             enc.onEncoded = { data, isKey, ps in server.sendSide(parameterSets: ps?.encoded(), frame: data, isKeyframe: isKey) }
             let cap = WindowCapture()
             cap.onFrame = { pb, pts in enc.encode(pb, pts: pts) }
-            try await cap.start(filter: prepared.filter, width: width, height: height, fps: Self.sideFPS, showsCursor: true,
+            // The Mac's pointer in the app's picture, unless the device draws it from the Mac's position (PointerEcho).
+            try await cap.start(filter: prepared.filter, width: width, height: height, fps: Self.sideFPS, showsCursor: !echoTakers.contains(device),
                                 sourceRect: prepared.sourceRect)
             sideCapture = cap
             sideEncoderBox.current = enc
@@ -6174,6 +6175,7 @@ extension StreamCoordinator {
             // Beside the desktop the mouse walks onto the window; alone, every input lands on it (`currentSourceRect`),
             // and the app comes forward so the keyboard types into it.
             injector.sideWindow = only ? nil : stage.captureRectOnScreen
+            pointer.setSide(only ? nil : stage.captureRectOnScreen)
             if only, let pid = w.owningApplication?.processID { NSRunningApplication(processIdentifier: pid)?.activate() }
             pointer.setGeometry(pointerGeometry(), fps: fps)
             print("App beside the monitor: \(prepared.describe), \(width)×\(height) px at \(Self.sideFPS) fps for \(deviceName(id: device)).")
@@ -6198,6 +6200,7 @@ extension StreamCoordinator {
         sideStopPicture()
         sideShown = nil
         injector.sideWindow = nil
+        pointer.setSide(nil)
         pointer.setGeometry(pointerGeometry(), fps: fps)
         guard was != nil || force else { return }
         await stage.leaveFullScreenIfNeeded()
@@ -6209,7 +6212,7 @@ extension StreamCoordinator {
     private func sideFollow() async {
         if let shown = sideShown {
             if WindowSizer.liveBounds(of: shown.window) == nil { await sideEnd() }
-            else if !shown.only { injector.sideWindow = stage.captureRectOnScreen }
+            else if !shown.only { injector.sideWindow = stage.captureRectOnScreen; pointer.setSide(stage.captureRectOnScreen) }
         }
         sendSideList()
     }

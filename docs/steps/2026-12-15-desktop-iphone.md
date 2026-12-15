@@ -261,3 +261,12 @@ pointer the device guesses ("이중화하면 서로 안 맞는 경우가 많이"
 On his iPhone and monitor, home Wi-Fi: the picture started "cursor out", `ptr.echo` up to 83 a second (median 28), and
 Yoonseok: "마우스는 빨라졌어". pointer-control's list of known kinds now has 200 to 204 (it failed on them since the app
 beside the monitor).
+
+Later the same day (Yoonseok: "ok. go. and make the mouse pointer arrow bigger"):
+- The mouse's handlers on a queue of their own (RawMouse's `queue`, GCMouse's `handlerQueue`); its travel goes to the
+  network queue from there (`StreamClient.sendMouseTravel`), the main thread's bookkeeping after it, one at a time.
+- The app beside the monitor: `MacPointer.sx`/`sy`, the pointer's fraction of the app's picture while it is over it
+  (PointerWatch's `setSide`), drawn on the app's picture; its capture leaves the Mac's pointer out for a device that
+  takes the echo. Shown alone, the Mac's fractions are the app's picture's and the sprite is drawn there.
+- The sprite is drawn 1.6 times the Mac's size (HEVCDisplayView's `pointerScale`).
+On his iPhone, Yoonseok: "good. commit".

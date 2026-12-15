@@ -246,10 +246,14 @@ final class HEVCDisplayView: UIView {
         let x = min(max(p.x, 0), 1), y = min(max(p.y, 0), 1)
         cursorLayer.position = CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
         // About the anchor, which is the hotspot: the tip stays on the point.
-        let unscale = 1 / max(StreamZoom.minScale, zoom.scale)
-        cursorLayer.setAffineTransform(zoom.isZoomed ? CGAffineTransform(scaleX: unscale, y: unscale) : .identity)
+        let unscale = (zoom.isZoomed ? 1 / max(StreamZoom.minScale, zoom.scale) : 1) * Self.pointerScale
+        cursorLayer.setAffineTransform(CGAffineTransform(scaleX: unscale, y: unscale))
         cursorLayer.isHidden = false
     }
+
+    /// How much larger than the Mac's own the pointer is drawn (Yoonseok, 2026-12-15: "make the mouse pointer arrow
+    /// bigger"): about its hotspot, so the tip stays on the point.
+    static let pointerScale: CGFloat = 1.6
 
     /// A macOS-style arrow, about 20 pt tall: white, 1 pt black outline, a soft shadow. Its tip is
     /// the hotspot and sits at the layer's origin, so `position` is the point being pointed at.

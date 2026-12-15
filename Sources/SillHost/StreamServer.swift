@@ -385,7 +385,7 @@ final class StreamServer {
             sent.insert(id)
         }
         if !echoed { echoed = clients.values.contains { $0.takesEcho && $0.connection.state == .ready && !$0.evicted } }
-        let every = PointerWatch.samplerInterval(moving: reading.moving, inside: reading.inside, watched: watched,
+        let every = PointerWatch.samplerInterval(moving: reading.moving, inside: reading.inside || (echoed && reading.sideX != nil), watched: watched,
                                                  frameInterval: watch.frameInterval, tickInterval: Self.tickInterval, echo: echoed)
         setPointerSampler(interval: every)
         return sent

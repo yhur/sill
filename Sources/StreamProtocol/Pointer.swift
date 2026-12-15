@@ -32,9 +32,20 @@ public struct MacPointer: Codable, Hashable, Sendable {
     /// input, so the device draws it there and never drops it for `seen`. Nil from every host before it and on every
     /// other report.
     public var echo: Bool?
+    /// This fork: where the pointer is over the app shown beside the monitor (SideApp), as a fraction of that picture,
+    /// while it is over it; only to a device that takes the echo. Nil otherwise.
+    public var sx: Double?
+    public var sy: Double?
 
-    public init(x: Double? = nil, y: Double? = nil, inside: Bool? = nil, seen: Int? = nil, echo: Bool? = nil) {
-        self.x = x; self.y = y; self.inside = inside; self.seen = seen; self.echo = echo
+    public init(x: Double? = nil, y: Double? = nil, inside: Bool? = nil, seen: Int? = nil, echo: Bool? = nil,
+                sx: Double? = nil, sy: Double? = nil) {
+        self.x = x; self.y = y; self.inside = inside; self.seen = seen; self.echo = echo; self.sx = sx; self.sy = sy
+    }
+
+    /// Where a device draws the pointer on the side app's picture: `sx` and `sy` when both are there and finite.
+    public var sidePosition: (x: Double, y: Double)? {
+        guard let sx, let sy, sx.isFinite, sy.isFinite else { return nil }
+        return (sx, sy)
     }
 
     /// A fraction as the wire carries it: 4 decimal places.

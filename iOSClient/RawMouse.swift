@@ -6,8 +6,10 @@ import StreamProtocol
 /// alone since branch `desktop-iphone`, 2026-12-15: an iPad's mouse is iPadOS's pointer again, and the iPad's raw mouse
 /// with its pointer lock stays on branch `desktop-ipad`). GameController reports a connected mouse's travel (GCMouse)
 /// while AssistiveTouch is on; while a session's Mac takes it (`MouseButtons.hostTakesRaw`) the travel goes to the Mac
-/// as it comes (`InputEvent.mouseMove`), summed over at most `flushEvery`. Main thread (GameController's handlers run
-/// on the main queue).
+/// as it comes (`InputEvent.mouseMove`), summed over at most `flushEvery`. The mouse's handlers run on `queue`, a
+/// queue of their own (since 2026-12-15: on the main queue the travel waited behind the picture's and SwiftUI's work and
+/// went out in bunches), which owns the travel, the counts and its own copies of `active` and the client; all else is the
+/// main thread's.
 final class RawMouse {
     static let shared = RawMouse()
 
@@ -21,6 +23,10 @@ final class RawMouse {
     var movesOnly: Bool { active }
 
     private weak var client: StreamClient?
+    private let queue = DispatchQueue(label: "sill.rawmouse", qos: .userInteractive)
+    /// On `queue`: `active` and the client as the main thread last set them.
+    private var sending = false
+    private weak var sendTo: StreamClient?
     private var mouse: GCMouse?
     private var started = false
     private var travel = CGVector.zero
@@ -66,9 +72,15 @@ final class RawMouse {
     private func refresh() {
         let want = UIDevice.current.userInterfaceIdiom == .phone && mouse != nil && client?.connected == true
             && MouseButtons.hostTakesRaw(client?.hostButtons)
+        // The client may be another session's now while `active` stays as it was: the queue's copy follows either way.
+        let to = client
+        queue.async { [self] in
+            sending = want
+            sendTo = to
+            if !want { travel = .zero }
+        }
         guard want != active else { return }
         active = want
-        if !want { travel = .zero }
         Self.say("rawmouse: \(want ? "on: the mouse's travel goes to the Mac as it is" : "off") (mouse \(mouse?.vendorName ?? "none"), Mac takes it: \(MouseButtons.hostTakesRaw(client?.hostButtons)))")
     }
 
@@ -76,19 +88,21 @@ final class RawMouse {
         self.mouse = mouse
         mouse.handlerQueue = .main
         Self.say("rawmouse: GCMouse connected (\(mouse.vendorName ?? "a mouse"); buttons: left\(mouse.mouseInput?.rightButton != nil ? ", right" : "")\(mouse.mouseInput?.middleButton != nil ? ", middle" : ""), \(mouse.mouseInput?.auxiliaryButtons?.count ?? 0) more)")
+        mouse.handlerQueue = queue
         guard let input = mouse.mouseInput else { refresh(); return }
         input.mouseMovedHandler = { [weak self] _, dx, dy in self?.moved(dx: Double(dx), dy: Double(dy)) }
         refresh()
     }
 
+    /// On `queue`.
     private func moved(dx: Double, dy: Double) {
-        guard active else { return }
+        guard sending else { return }
         travel.dx += dx
         travel.dy += dy
         counts.moves += 1
         guard !flushQueued else { return }
         flushQueued = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.flushEvery) { [weak self] in
+        queue.asyncAfter(deadline: .now() + Self.flushEvery) { [weak self] in
             self?.flushQueued = false
             self?.flush()
         }
@@ -96,10 +110,10 @@ final class RawMouse {
 
     /// The travel summed so far, sent now.
     private func flush() {
-        guard active, travel != .zero else { return }
+        guard sending, travel != .zero else { return }
         let t = travel
         travel = .zero
-        client?.sendInput(.mouseMove(dx: t.dx, dy: t.dy))
+        sendTo?.sendMouseTravel(dx: t.dx, dy: t.dy)
         note()
     }
 

@@ -320,7 +320,14 @@ final class StreamClient: ObservableObject {
     /// this session), where the Mac has it (a fraction of the picture; nil: off it), and whether a mouse moved it last.
     var echoHeard = false
     var macTruth: CGPoint?
+    /// The same over the app shown beside the monitor (`MacPointer.sidePosition`), and whether the shown app was picked
+    /// to show alone (no monitor).
+    var macTruthSide: CGPoint?
+    private var sideOnly = false
     var rawMouseLast = false
+    /// `sendMouseTravel`'s bookkeeping on the main thread is owed (one at a time).
+    private let travelNote = NSLock()
+    private var travelNoteQueued = false
     /// Something that may move the Mac's caret is about to go to the Mac: a click or a key going down
     /// (TextInputRules.movesCaret), whichever view sent it, a pick, a launch, a window's button, a menu
     /// item or a gesture. Called before it is queued, so what the stream screen's input view sends of a
@@ -396,7 +403,7 @@ final class StreamClient: ObservableObject {
     /// The Mac's current cursor image (hotspot and size in points), for the pointer sprite, whichever
     /// pointer it shows. Not @Published for the same reason as `presence`. Main thread.
     struct CursorShape { let image: UIImage; let hotspot: CGPoint; let size: CGSize }
-    var cursorShape: CursorShape? { didSet { onCursorShapeChange?(cursorShape) } }
+    var cursorShape: CursorShape? { didSet { onCursorShapeChange?(cursorShape); sideViewMade?.setCursorShape(cursorShape) } }
     var onCursorShapeChange: ((CursorShape?) -> Void)?
 
     /// What this device measured over the last second: frames, frame age and round trip. The
@@ -497,6 +504,7 @@ final class StreamClient: ObservableObject {
         let view = HEVCDisplayView(frame: .zero)
         view.renderQueue = queue
         view.onVideoSize = { [weak self] size in self?.sideVideoSize = size }
+        view.setCursorShape(cursorShape)
         view.onNeedsKeyframe = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.hostSide, self.sideShown != nil else { return }
@@ -511,6 +519,7 @@ final class StreamClient: ObservableObject {
     func pickSide(_ bundleID: String?, room: CGSize, only: Bool = false) {
         guard hostSide else { return }
         if bundleID != nil { _ = sideView }
+        sideOnly = only
         send(.sidePick, payload: Wire.encode(SideApp.Pick(bundleID: bundleID, width: Double(room.width), height: Double(room.height),
                                                            only: only ? true : nil)))
     }
@@ -3789,6 +3798,32 @@ final class StreamClient: ObservableObject {
         }
     }
 
+    /// A mouse's travel (RawMouse), from any thread: straight to `queue`, so a busy main thread never holds it or
+    /// bunches it. What `sendInput` does on the main thread for every input (the auto-lock's hold, who moved the pointer
+    /// last) follows there, one at a time. RawMouse sends only while the session's Mac takes it.
+    func sendMouseTravel(dx: Double, dy: Double) {
+        let event = InputEvent.mouseMove(dx: dx, dy: dy)
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.pointerNoteSent(event)
+            self.flushPendingMove()
+            self.send(.input, Wire.encode(event))
+        }
+        travelNote.lock()
+        let owed = !travelNoteQueued
+        travelNoteQueued = true
+        travelNote.unlock()
+        guard owed else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.travelNote.lock(); self.travelNoteQueued = false; self.travelNote.unlock()
+            self.lastInputAt = ProcessInfo.processInfo.systemUptime
+            self.lastPersonInputAt = self.lastInputAt
+            DeviceIdleTimer.shared.used()
+            self.rawMouseLast = true
+        }
+    }
+
     /// On `queue`: a message of which only the newest matters (a pointer move), at
     /// most one per `moveInterval`; one that comes sooner waits, replacing any that waited.
     private func sendLatest(_ kind: StreamMessageKind, _ payload: Data) {
@@ -3918,7 +3953,15 @@ final class StreamClient: ObservableObject {
             let external = ExternalPicture.shared.active
             let own = external ? nil : presence.sprite(now: now)
             let shows = external || rawMouseLast || presence.origin == .trackpad
-            onPointerChange?(own ?? (shows && presence.streaming ? macTruth : nil))
+            if sideShown != nil, sideOnly {
+                // The app shown alone: every input lands on it and the Mac's fractions are its picture's.
+                onPointerChange?(nil)
+                sideViewMade?.setPointer(shows && presence.streaming ? macTruth : nil)
+            } else {
+                onPointerChange?(own ?? (shows && presence.streaming ? macTruth : nil))
+                // The app beside the monitor: the pointer walked onto it.
+                sideViewMade?.setPointer(sideShown != nil && presence.streaming ? macTruthSide : nil)
+            }
         } else {
             onPointerChange?(ExternalPicture.shared.active ? nil : presence.sprite(now: now))
         }
@@ -3993,6 +4036,7 @@ final class StreamClient: ObservableObject {
         pointerFeed.reset()
         echoHeard = false
         macTruth = nil
+        macTruthSide = nil
         queue.async {
             self.pointerFeed.reset()
             #if DEBUG
@@ -4058,11 +4102,13 @@ final class StreamClient: ObservableObject {
         // PointerEcho: where the Mac has the pointer, for drawing alone. Never the feed's (which seeds the pad's cursor
         // and judges who moved it), so nothing this device sends starts from it.
         let truth = report.position.map { CGPoint(x: $0.x, y: $0.y) }
+        let onSide = report.sidePosition.map { CGPoint(x: $0.x, y: $0.y) }
         let echo = report.echo == true
         DispatchQueue.main.async {
             if echo { self.echoHeard = true }
-            guard self.echoHeard, self.macTruth != truth else { return }
+            guard self.echoHeard, self.macTruth != truth || self.macTruthSide != onSide else { return }
             self.macTruth = truth
+            self.macTruthSide = onSide
             self.renderPointer()
         }
         if echo { return }

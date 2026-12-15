@@ -52,6 +52,9 @@ final class PointerWatch: @unchecked Sendable {   // every stored var is under `
         /// at the stream's frame rate while it is over the source and a device is sent it
         /// (`samplerInterval`).
         let moving: Bool
+        /// This fork: the pointer's fraction of the app shown beside the monitor, while it is over it (`setSide`).
+        var sideX: Double? = nil
+        var sideY: Double? = nil
 
         /// The kind 26 for the device `client`, whose input messages the host has read `seen` of:
         /// nil while it drives the pointer (it is sent nothing then); x and y only while inside.
@@ -59,8 +62,10 @@ final class PointerWatch: @unchecked Sendable {   // every stored var is under `
         func report(for client: ObjectIdentifier, seen: Int, echo: Bool = false) -> MacPointer? {
             if controller == .client(client) {
                 guard echo else { return nil }
-                return inside ? MacPointer(x: x, y: y, inside: true, seen: seen, echo: true) : MacPointer(inside: false, seen: seen, echo: true)
+                return inside ? MacPointer(x: x, y: y, inside: true, seen: seen, echo: true)
+                              : MacPointer(inside: false, seen: seen, echo: true, sx: sideX, sy: sideY)
             }
+            if echo, !inside, sideX != nil { return MacPointer(inside: false, seen: seen, sx: sideX, sy: sideY) }
             return inside ? MacPointer(x: x, y: y, inside: true, seen: seen) : MacPointer(inside: false, seen: seen)
         }
     }
@@ -125,6 +130,12 @@ final class PointerWatch: @unchecked Sendable {   // every stored var is under `
     /// What the streamed source is, and its frame rate (the frame-rate sampler's). Nil: nothing to
     /// point into (nothing streams, or a synthetic host without the scripted pointer), and no read.
     /// A regular-mode window's state is re-read at once (off this thread).
+    /// This fork: the rectangle of the app shown beside the monitor, in global points (nil: none). Under `lock`.
+    private var side: CGRect?
+    func setSide(_ r: CGRect?) {
+        lock.lock(); side = r; lock.unlock()
+    }
+
     func setGeometry(_ g: Geometry?, fps: Int) {
         lock.lock()
         geometry = g
@@ -233,8 +244,12 @@ final class PointerWatch: @unchecked Sendable {   // every stored var is under `
             }
         }
         let f = PointerControl.fraction(of: p, in: rect)
-        let reading = Reading(x: f.x, y: f.y, inside: f.inside && onScreen, controller: control.controller,
+        var reading = Reading(x: f.x, y: f.y, inside: f.inside && onScreen, controller: control.controller,
                               moving: control.isMoving(now: now))
+        if let side, !reading.inside {
+            let s = PointerControl.fraction(of: p, in: side)
+            if s.inside { reading.sideX = s.x; reading.sideY = s.y }
+        }
         lock.unlock()
         if let reread { dispatchReread(reread) }
         if handedOver { Stats.shared.bump("ptr.mac") }
