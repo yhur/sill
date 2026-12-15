@@ -443,3 +443,9 @@ under the keyboard: `keyboardFit` took the desktop's picture size; it takes the 
 1600×900 on screen), and broke the capture: started right after it, it took the old size (filter 1200×900 on a
 1600×900 display), the picture in a 4:3 frame with bands (his "why does it have the envelop?"). Now 400 ms after the
 mirror, the restart, and a second look a second later. Built; to be seen in the next follow's lines.
+
+Two-finger swipe back from the upright pad: "it sometimes work ... I see some pulling starts and give up", the iPad
+"far worse". A line a gesture and a coast in the Mac's log for it (`Scroll trace:`, InputInjector, amounts only; to be
+taken out once settled). Twelve of his swipes, 21:22 to 21:23: fingers down 268–876 pt across in 6–18 events, each
+followed by a coast of 1214–3225 pt over 0.8–3.1 s. So not too small on the iPad, which was the guess. Which of them
+went back is not known yet; nothing in how the swipe is sent has changed.

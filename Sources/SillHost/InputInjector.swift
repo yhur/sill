@@ -495,6 +495,10 @@ final class InputInjector {
         scrollRemainder = CGPoint(x: exact.x - wheel2, y: exact.y - wheel1)
         if abs(scrollRemainder.x) >= 1 || abs(scrollRemainder.y) >= 1 { scrollRemainder = .zero }  // after a clamp
         let w1 = Int32(wheel1), w2 = Int32(wheel2)
+        if case .idle = scrollState {} else {
+            scrollTrace.events += 1; scrollTrace.dx += Int(w2); scrollTrace.dy += Int(w1)
+            scrollTrace.peakX = max(scrollTrace.peakX, abs(scrollTrace.dx))
+        }
 
         switch scrollState {
         case .idle:
@@ -550,6 +554,17 @@ final class InputInjector {
     private static let gestureIdleTimeout: Double = 2
     private static let momentumIdleTimeout: Double = 0.5
 
+    /// What one scroll gesture, or its coast, came to: for the one line each leaves in the log while the two-finger
+    /// swipe back is looked at (Yoonseok, 2026-12-15: "it kina tries. ie I see some pulling starts and give up").
+    /// Amounts only, in the Mac's points; to be taken out once that is settled.
+    private var scrollTrace = (events: 0, dx: 0, dy: 0, peakX: 0, began: 0.0)
+
+    private func scrollTraceLine(_ what: String) {
+        guard !dryRun, scrollTrace.events > 0 else { return }
+        let ms = Int(((CFAbsoluteTimeGetCurrent() - scrollTrace.began) * 1000).rounded())
+        print("Scroll trace: \(what), \(scrollTrace.events) events in \(ms) ms, dx \(scrollTrace.dx) (peak \(scrollTrace.peakX)) dy \(scrollTrace.dy) pt.")
+    }
+
     private func scrollGesture(_ phase: ScrollPhase, at location: CGPoint) {
         Stats.shared.bump("in.scrollPhase")
         switch phase {
@@ -557,15 +572,19 @@ final class InputInjector {
             closeScroll(at: location)   // defensive: anything still open ends first
             scrollState = .gesture(begun: false)
             scrollRemainder = .zero
+            scrollTrace = (0, 0, 0, 0, CFAbsoluteTimeGetCurrent())
         case .ended:
             if case .gesture(begun: true) = scrollState {
                 postScroll(at: location, wheel1: 0, wheel2: 0, phase: .ended, momentum: nil)
             }
+            scrollTraceLine("gesture")
             scrollState = .idle
         case .momentumBegan:
             closeScroll(at: location)
             scrollState = .momentum(begun: false)
+            scrollTrace = (0, 0, 0, 0, CFAbsoluteTimeGetCurrent())
         case .momentumEnded:
+            scrollTraceLine("coast")
             if case .momentum(begun: true) = scrollState {
                 postScroll(at: location, wheel1: 0, wheel2: 0, phase: nil, momentum: .end)
             }
