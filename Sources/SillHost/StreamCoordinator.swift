@@ -143,6 +143,21 @@ package final class StreamCoordinator {
     /// This Mac's own keyboard and trackpad kept from it while a device is connected (LocalInputMask), and the count of
     /// sessions it goes by.
     private let inputMask = LocalInputMask()
+    private let takeBack = TakeBack()
+    /// ⌃⌘Q, the Mac's password and Return at the Mac while a device is connected (LocalInputMask's `onTakeBack`): the
+    /// password right, its person takes the Mac back as a login at the Mac does; wrong, nothing changes (TakeBack).
+    private func askTakeBack(_ keys: [TakeBack.Key]) {
+        guard blankForReal, !connections.isEmpty, !lockReading.locked, !shuttingDown else { return }
+        takeBack.check(keys) { [weak self] ok in
+            guard let self, ok, !self.connections.isEmpty else { return }
+            print("Taken back at this Mac itself: its \(self.connections.count == 1 ? "device is" : "devices are") disconnected.")
+            self.privacy.unlocked(here: true)       // not locked when the device leaves: its person is here
+            self.darken.tookBackHere()              // lit now, with no wait after the device leaves
+            self.desktopLife.release(at: CFAbsoluteTimeGetCurrent())    // and the Virtual Desktop gone with it
+            self.server.dropAll(Goodbye.takenBackAtMac())
+            self.endBlank(why: "taken back at this Mac itself")
+        }
+    }
     /// The devices that draw the pointer from the Mac's position while they move it (PointerEcho), and whether the
     /// picture running now was started with the Mac's pointer drawn into it.
     private var echoTakers: Set<ObjectIdentifier> = []
@@ -717,12 +732,16 @@ package final class StreamCoordinator {
         // gate's settle, for the darkening alone (the devices' view keeps the settle).
         SessionLock.shared.onUnlocking = { [weak self] in Task { @MainActor in self?.darken.unlockingChanged() } }
         // And each settled unlock, at the Mac or from a device, told to the lock (Not if you unlocked it here meanwhile).
+        inputMask.onTakeBack = { [weak self] keys in self?.askTakeBack(keys) }
         darken.onUnlockedHere = { [weak self] here in
             self?.privacy.unlocked(here: here)
             // This fork: an unlock at the Mac itself lets every device go (LocalInputMask's notes).
             guard let self, here, self.blankForReal, LocalInputMask.allowed, !self.connections.isEmpty else { return }
             print("Unlocked at this Mac itself: its \(self.connections.count == 1 ? "device is" : "devices are") disconnected.")
+            self.desktopLife.release(at: CFAbsoluteTimeGetCurrent())
             self.server.dropAll(Goodbye.takenBackAtMac())
+            // The screens back at once, not after the Virtual Desktop's wait (he waited 5.5 s for his desktop).
+            self.endBlank(why: "unlocked at this Mac itself")
         }
         SessionLock.shared.start(testHost: server.isTestHost)
         // The identity's TXT record (its tag, and `p` on a TLS home door) must be in the first
@@ -1828,7 +1847,11 @@ package final class StreamCoordinator {
         case .take:
             // Darken this Mac's screen (rule 8): a paired device's input taken at the locked screen makes the unlock
             // that follows the device's, so the screen stays dark; an unlock with none is the Mac's own.
-            if reading == .screenLocked, input != nil { darken.deviceInputAtLockedScreen(deviceName(connection)) }
+            if reading == .screenLocked, input != nil {
+                darken.deviceInputAtLockedScreen(deviceName(connection))
+                blankDeviceTypedAt = CFAbsoluteTimeGetCurrent()
+                blackMirrors()
+            }
         case .letGo:
             if let input { deliver(input, in: .null, from: sender) }
             return
@@ -2165,6 +2188,7 @@ package final class StreamCoordinator {
         // A lock Sill asked for (Lock this Mac when the last device leaves) is confirmed by the reading's change.
         privacy.readingChanged()
         lookAtInputMask()
+        blackMirrors()      // lit at the lock screen, black again at the unlock
         // Darken this Mac's screen: a lock, the device's unlock or the Mac's own (taken back, rule 8).
         darken.readingChanged()
         // Play sound only on the device: a lock keeps this Mac's output muted, an unlock with no device lets it play.
@@ -4848,7 +4872,26 @@ package final class StreamCoordinator {
     }
 
     /// Each mirrored real screen's colour table all black: its panel shows black, the picture captured is untouched.
+    ///
+    /// Lit while this Mac is locked (Yoonseok, 2026-12-15: the login screen was there and black, "so I just type the
+    /// password on the black screen"): the lock screen shows nothing of the session, and a person at the Mac must see
+    /// where the password goes. Black again the moment a device types at the lock screen and for `blankLitHold` after
+    /// (its unlock would show the desktop on this screen until the reading settled), and at the unlock.
     private func blackMirrors() {
+        guard !blankMirrored.isEmpty else { return }
+        let lit = lockReading.locked && CFAbsoluteTimeGetCurrent() - blankDeviceTypedAt > Self.blankLitHold
+        if lit {
+            if !blankLit {
+                blankLit = true
+                CGDisplayRestoreColorSyncSettings()
+                print("Blank Mac screen (mirror trial): this Mac is locked; its screen shows the lock screen.")
+            }
+            return
+        }
+        if blankLit {
+            blankLit = false
+            print("Blank Mac screen (mirror trial): its screen shows black again.")
+        }
         for id in blankMirrored {
             let err = CGSetDisplayTransferByFormula(id, 0, 0, 1, 0, 0, 1, 0, 0, 1)
             if err != .success, !blankGammaSaid {
@@ -4858,6 +4901,11 @@ package final class StreamCoordinator {
         }
     }
     private var blankGammaSaid = false
+    /// The mirrored screens show the lock screen now (`blackMirrors`); when a device last typed at the lock screen; and
+    /// how long the black stays after that.
+    private var blankLit = false
+    private var blankDeviceTypedAt = -Double.infinity
+    private static let blankLitHold = 15.0
 
     /// The mirror trial's end: the colour tables back, the mirrors undone. True when it was mirrored.
     private func endMirror(why: String) -> Bool {
@@ -4865,6 +4913,7 @@ package final class StreamCoordinator {
         blankGammaTimer?.cancel()
         blankGammaTimer = nil
         blankGammaSaid = false
+        blankLit = false
         let screens = blankMirrored
         blankMirrored = []
         CGDisplayRestoreColorSyncSettings()

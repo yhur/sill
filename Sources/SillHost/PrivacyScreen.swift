@@ -291,6 +291,11 @@ final class PrivacyScreen {
         run(state.raw(unlocking: gate.unlocking, at: now))
     }
 
+    /// The Mac's person took it back at the Mac without a lock (DarkenPolicy's `tookBackHere`): lit at once.
+    func tookBackHere() {
+        run(state.tookBackHere(at: now()))
+    }
+
     /// A paired device's input was taken at the locked screen (rule 8's witness: the unlock that follows is its).
     func deviceInputAtLockedScreen(_ name: String) {
         state.deviceInputAtLockedScreen(name, at: now())

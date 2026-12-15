@@ -310,3 +310,35 @@ One device at a time did not hold on the home network (Yoonseok, 2026-12-15; the
 iPad and the iPhone): a hello that came as a message was marked seen before `took` ran, so `took` never counted it as the
 first and let nobody go. `took` marks it now. The Mac's log after it: the iPhone connected at 17:29:59, the iPad at
 17:30:03, "One device at a time: iPad (iPad8,7) connected, so iPhone (iPhone16,1) ... is disconnected", 1 client since.
+
+At the Mac after ⌃⌘Q (Yoonseok, 2026-12-15; the Mac's log 17:32:38 to 17:32:57): the login screen was black, and after
+his login the desktop came 5.5 s later (the mirror ended with the Virtual Desktop's wait). Now the mirrored screens show
+the lock screen while the Mac is locked (`blackMirrors`: black again when a device types there and for 15 s, and at the
+unlock), and a login at the Mac ends the mirror at once (`endBlank` in `onUnlockedHere`). Still open, his to decide:
+⌃⌘Q locks the one session, the device's too, so anyone at the Mac can interrupt it. Compiled; not yet tried.
+
+## Taking the Mac back without locking it
+
+Yoonseok, 2026-12-15: ⌃⌘Q at the Mac "turned into login screen (which is wrong because some other not authorized user
+could bother my remote work anyway even though he/she can't login)"; asked whether to block it and ask for Touch ID or
+the password instead: "yes, go ahead". LocalInputMask keeps ⌃⌘Q out as every key (only the system's keys pass now; the
+modifiers' changes too are kept out) and asks the coordinator (`onTakeBack`); `TakeBack` has macOS ask: Touch ID where
+there is one, so the keyboard stays masked, else the password with the mask lifted while the prompt is up; one prompt at
+a time, one per 20 s, gone after 30 s. Given: the device is let go, the Mac is not locked for its leaving, the mirror
+ends at once. Not given: nothing changes. Known: the prompt is on the one desktop, so the device sees it and can cancel
+it; the lid, the power button and a short press of Touch ID's button are macOS's and not kept out; the black windows of
+the darkening lift at its own wait (5 s) after the device leaves. Compiled; not yet tried.
+
+The same evening: the Touch ID prompt showed in the device's picture, and Touch ID failed at it ("Authentication failure"
+three times, then a cancel, in the Mac's log); Yoonseok: "when I need to take the control away from my remote session is
+I'm at the macbook while my phone is somewhere else so I can't press ok there. even doing so doesn't work". Replaced:
+no prompt at all. After ⌃⌘Q the mask collects the keys typed at the Mac up to Return (Delete and Escape as they are; 30 s
+without a key forgets them) and `TakeBack` turns them into text on the ASCII layout and has OpenDirectory check them
+against this account: right, the device goes as before; wrong, nothing. One check per 3 s, five wrong in a row rest five
+minutes. The password is held for the check alone and never logged. No Touch ID. Compiled; not yet tried.
+
+The take-back worked for him ("good. it works. but it takes some time"): the log had the device gone and the mirror
+undone in 0.5 s, then the darkening's 5 s wait for the device to come back and the Virtual Desktop's 5 s grace, lit
+6.7 s after Return. Now the take-back is the darkening's own unlock (`tookBackHere`: lit at once, no wait) and the
+Virtual Desktop is released (`VirtualDesktopLife.release`: it goes as soon as no device shows it), the same after a
+login at the Mac.

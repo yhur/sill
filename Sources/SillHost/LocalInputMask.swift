@@ -6,9 +6,10 @@ import CoreGraphics
 /// device is connected and the Mac reads unlocked, an active event tap where the keyboard's and trackpad's events enter
 /// the window server keeps every event of the keyboard's and the trackpad's own from the Mac: keys, clicks, moves,
 /// scrolls, gestures. Sill's own posts pass (DarkenPolicy.ownEvent: its tag or its process), and so does what another
-/// program posts (a source process: a mouse remapper's answer to a button Sill pressed). What passes: ⌃⌘Q, so a person at the Mac can lock it and log in (the
-/// coordinator then lets the device go), a change of ⌃ and ⌘ alone (the shortcut's), and the system's own keys (sound,
-/// brightness, power). Off at the lock screen, so the login takes the keyboard and the trackpad.
+/// program posts (a source process: a mouse remapper's answer to a button Sill pressed). What passes: the system's own keys (sound,
+/// brightness, power). ⌃⌘Q is kept out too and begins the take-back: the Mac's password typed after it, then
+/// Return, which lets the device go if it is right and changes nothing if not (TakeBack). Off at the lock screen, so a login
+/// takes the keyboard and the trackpad.
 ///
 /// Upstream chose never to do this (DarkenPolicy, rule 7's notes: an active tap "freezes all of the Mac's input when
 /// Accessibility is revoked while it is active"); that risk is taken here. The tap ends with Sill's process, macOS
@@ -38,7 +39,7 @@ final class LocalInputMask: @unchecked Sendable {
         lock.unlock()
         guard on != was else { return }
         if on, !have { start() }
-        print(on ? "This Mac's own keyboard and trackpad are masked while a device is connected (⌃⌘Q locks it)."
+        print(on ? "This Mac's own keyboard and trackpad are masked while a device is connected (⌃⌘Q, this Mac's password, then Return takes it back)."
                  : "This Mac's own keyboard and trackpad work again (\(said) of their events were kept from it).")
     }
 
@@ -78,25 +79,70 @@ final class LocalInputMask: @unchecked Sendable {
         // remapper's answer to a button Sill pressed for the device, as the Mac's own back and forward are (the mouse's
         // back and forward did nothing while this kept them out, 2026-12-15). Nobody at the Mac made it.
         if sourcePID != 0 { passed &+= 1; return false }
-        if Self.passes(type: type.rawValue, key: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags.rawValue) { return false }
+        let key = event.getIntegerValueField(.keyboardEventKeycode), flags = event.flags.rawValue
+        if Self.passes(type: type.rawValue, key: key, flags: flags) { return false }
+        // ⌃⌘Q at the Mac, then the Mac's password and Return: kept from the Mac as every key is, and handed to the
+        // coordinator to check (TakeBack). Nothing shows anywhere, so the device's person is not disturbed.
+        if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { typed(key: key, flags: flags) }
         lock.lock(); kept += 1; lock.unlock()
         return true
     }
 
-    /// What of a person's passes: ⌃⌘Q down and up (key 12 with Control and Command and neither Option nor Shift), a
-    /// change of modifiers that leaves only Control and Command, and the system's own keys (type 14).
+    /// What of a person's passes: the system's own keys alone (type 14: sound, brightness, power). ⌃⌘Q passed until
+    /// 2026-12-15 and locked the one session, the device's too, so anyone at the Mac could interrupt it (Yoonseok);
+    /// it asks for the take-back now (`asksTakeBack`), and nothing of it reaches the Mac.
     static func passes(type: UInt32, key: Int64, flags: UInt64) -> Bool {
+        type == 14
+    }
+
+    /// ⌃⌘Q: key 12 with Control and Command and neither Option nor Shift.
+    static func asksTakeBack(key: Int64, flags: UInt64) -> Bool {
         let control = CGEventFlags.maskControl.rawValue, command = CGEventFlags.maskCommand.rawValue
         let others = CGEventFlags.maskAlternate.rawValue | CGEventFlags.maskShift.rawValue
-        switch type {
-        case 14: return true
-        case CGEventType.keyDown.rawValue, CGEventType.keyUp.rawValue:
-            return key == 12 && flags & control != 0 && flags & command != 0 && flags & others == 0
-        case CGEventType.flagsChanged.rawValue:
-            return flags & others == 0
-        default: return false
+        return key == 12 && flags & control != 0 && flags & command != 0 && flags & others == 0
+    }
+
+    /// The coordinator's: after ⌃⌘Q at the Mac, the keys typed up to Return, each with Shift, Caps Lock and Option as
+    /// they were. Called on the main queue. Never logged.
+    var onTakeBack: (@MainActor @Sendable ([TakeBack.Key]) -> Void)?
+
+    /// The tap's thread alone: the keys since ⌃⌘Q, and when the last came (nil: not collecting).
+    private var collected: [TakeBack.Key] = []
+    private var collectingSince: CFAbsoluteTime?
+
+    /// The tap's thread: one key down at the Mac while masked. ⌃⌘Q starts afresh; Return hands over what was typed;
+    /// Escape, `TakeBack.typingWindow` without a key, or more than `TakeBack.longestPassword` keys, forgets it.
+    private func typed(key: Int64, flags: UInt64) {
+        let now = CFAbsoluteTimeGetCurrent()
+        if Self.asksTakeBack(key: key, flags: flags) {
+            collected = []
+            collectingSince = now
+            return
+        }
+        guard let since = collectingSince else { return }
+        guard now - since <= TakeBack.typingWindow, collected.count < TakeBack.longestPassword, key != 53 else {
+            collected = []
+            collectingSince = nil
+            return
+        }
+        collectingSince = now
+        switch key {
+        case 36, 76:        // Return, Enter
+            let keys = collected
+            collected = []
+            collectingSince = nil
+            let hand = onTakeBack
+            if !keys.isEmpty { DispatchQueue.main.async { hand?(keys) } }
+        case 51:            // Delete
+            if !collected.isEmpty { collected.removeLast() }
+        default:
+            collected.append(TakeBack.Key(code: UInt16(truncatingIfNeeded: key),
+                                          shift: flags & CGEventFlags.maskShift.rawValue != 0,
+                                          caps: flags & CGEventFlags.maskAlphaShift.rawValue != 0,
+                                          option: flags & CGEventFlags.maskAlternate.rawValue != 0))
         }
     }
+
 }
 
 private func localInputMaskTap(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {

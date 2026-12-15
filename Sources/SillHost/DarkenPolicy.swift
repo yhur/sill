@@ -702,6 +702,14 @@ package enum DarkenPolicy {
         /// it dark, with its line. Taken back holds only the sessions connected now: with none (an unlock in the wait or
         /// the hold after the last device left; Noah's test of 2026-12-08) the waits end and nothing is kept, so the next
         /// device to connect darkens the screen as usual.
+        /// This fork: the Mac's person took it back at the Mac without a lock (TakeBack: ⌃⌘Q and the password), the
+        /// coordinator about to let the devices go. As rule 8's own unlock: lit now and until every device has left,
+        /// with no wait after the last leaves (Yoonseok, 2026-12-15: "it works. but it takes some time").
+        mutating func tookBackHere(at now: Double) -> [Action] {
+            guard !quitting, sessions > 0 else { return [] }
+            return decideUnlock(own: true) + settle(at: now)
+        }
+
         private mutating func decideUnlock(own: Bool) -> [Action] {
             guard wantsDark else { return [] }
             guard own else { return [.line(Words.deviceUnlocked(deviceName))] }

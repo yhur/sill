@@ -147,6 +147,13 @@ struct VirtualDesktopLife: Equatable {
 
     init(grace: Double) { graceSeconds = grace }
 
+    /// This fork: the Mac's person took the Mac back from its device at `now` (TakeBack, or a login at the Mac): the
+    /// Virtual Desktop goes without the grace once no device shows it, since that device is not coming back to it. Holds
+    /// until one is made again, or a device still shows it `releaseHolds` seconds later (it came back by hand).
+    mutating func release(at now: Double) { releasedAt = now }
+    private var releasedAt: Double?
+    static let releaseHolds = 3.0
+
     /// A look at `now`: what the coordinator sees, and what to do. Call it at each display change, show, step, switch,
     /// lock and unlock, and again at a `keep`'s or a `spaced`'s time.
     mutating func look(_ s: Seen, at now: Double) -> Decision {
@@ -154,6 +161,7 @@ struct VirtualDesktopLife: Equatable {
         wasShown = s.shown
         if wasLocked, !s.locked { unlockedAt = now }
         wasLocked = s.locked
+        if s.shown, let r = releasedAt, now > r + Self.releaseHolds { releasedAt = nil }
         if s.realScreens > 0 {
             if (lastReal ?? 0) == 0 { realSince = now }
         } else {
@@ -187,7 +195,7 @@ struct VirtualDesktopLife: Equatable {
         if !s.switchOn { return spaced(.remove(.switchedOff), now: now) }
         if s.shown { return .keep(until: nil) }
         if !s.wanted { return spaced(.remove(.macScreen), now: now) }
-        let end = max(lastShown ?? madeAt ?? now, unlockedAt ?? -Double.infinity) + graceSeconds
+        let end = releasedAt != nil ? now : max(lastShown ?? madeAt ?? now, unlockedAt ?? -Double.infinity) + graceSeconds
         return now >= end ? spaced(.remove(.grace), now: now) : .keep(until: end)
     }
 
@@ -196,6 +204,7 @@ struct VirtualDesktopLife: Equatable {
     mutating func made(_ role: Role, at now: Double) {
         self.role = role
         madeAt = now
+        releasedAt = nil
         record(now)
     }
 

@@ -14,6 +14,9 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   segments; `Tests/checks/audio-packetizer`) and `AudioPlayout` (the device's timing of the Mac's sound; pure,
   `Tests/checks/audio-playout`); SillHostCore depends on it and the iOS project links its product (pbxproj
   AA05, DA01).
+- `Sources/SillHost/TakeBack.swift` — this fork: ⌃⌘Q, the Mac's password and Return typed at the masked keyboard take
+  the Mac back from a connected device without locking the session or showing anything: the keys to text on the ASCII
+  layout, the password checked by OpenDirectory, tries held back; the coordinator's `askTakeBack` lets the device go.
 - `Sources/SillHost/LocalInputMask.swift` — this fork: the Mac's own keyboard and trackpad kept from it while a device is
   connected (an active event tap on its own thread; ⌃⌘Q, the system's keys and Sill's own posts pass), off at the lock
   screen; `maskLocalInput` false in the defaults keeps it off. The coordinator's `lookAtInputMask` and, at an unlock at

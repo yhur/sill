@@ -241,7 +241,7 @@ public struct Goodbye: Codable, Sendable, Equatable {
     /// unlocked the Mac at the Mac, so its devices are let go. As `replaced`: shown by `message`, never reconnecting.
     public static let takenBack = "takenBack"
     public static func takenBackAtMac() -> Goodbye {
-        Goodbye(reason: takenBack, message: "Someone logged in at the Mac itself, so this session ended. Tap it to connect again.",
+        Goodbye(reason: takenBack, message: "The Mac was taken back at the Mac itself, so this session ended. Tap it to connect again.",
                 reconnect: false)
     }
     /// Whether a device that connects takes the Mac from a session already there: every session but its own other
