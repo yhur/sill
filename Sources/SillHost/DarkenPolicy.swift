@@ -307,6 +307,9 @@ package enum DarkenPolicy {
         package var heardAgo: Double
         /// Seconds the Mac's sends to it had waited with nothing taken, at the end (0 with nothing waiting).
         package var stuckFor: Double
+        /// This fork (the coordinator's `held`): set, it decides `dropped` whatever the times say. True: the device went
+        /// without its person choosing Disconnect (Sill in the background, a broken connection), so the Mac waits for it.
+        package var held: Bool?
 
         package init(byMac: ByMac? = nil, heardAgo: Double, stuckFor: Double) {
             self.byMac = byMac
@@ -322,6 +325,7 @@ package enum DarkenPolicy {
     /// that ends it because it stopped hearing the Mac does it while the Mac's sends are stuck; a crash's reset and a
     /// network's timeout come after silence or with nothing draining.
     static func dropped(_ d: Departure) -> Bool {
+        if let held = d.held { return held }
         switch d.byMac {
         case .silent?, .stalled?: return true
         case .cutOff?: return false
@@ -428,7 +432,7 @@ package enum DarkenPolicy {
         /// Starting VoiceOver on this Mac locks it (HostConfig.darkenVoiceOverLocks; rule 7, run 9).
         private(set) var voiceOverLocks: Bool
         /// The lock's wait (`DarkenPolicy.lockGrace`, or a test host's SILL_TEST_PRIVACY_GRACE): the hold's bound.
-        let lockGrace: Double
+        var lockGrace: Double
         /// The wait after a dropped connection, with `coversDrops` (rule 6, run 9): the lock's own 30 s, the old cover (a
         /// test host's SILL_TEST_PRIVACY_GRACE shortens it as it does the lock's).
         var dropWait: Double { lockGrace }
@@ -706,7 +710,8 @@ package enum DarkenPolicy {
         /// coordinator about to let the devices go. As rule 8's own unlock: lit now and until every device has left,
         /// with no wait after the last leaves (Yoonseok, 2026-12-15: "it works. but it takes some time").
         mutating func tookBackHere(at now: Double) -> [Action] {
-            guard !quitting, sessions > 0 else { return [] }
+            // Or in the wait after the last left (this fork's `awayHold`): lit now, the waits over.
+            guard !quitting, sessions > 0 || pending else { return [] }
             return decideUnlock(own: true) + settle(at: now)
         }
 

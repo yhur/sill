@@ -1108,6 +1108,19 @@ final class StreamClient: ObservableObject {
             self?.appInBackground = true
             self?.runningChanged()
         }
+        // This fork: Sill swiped away in the app switcher is a Disconnect too (kind 205), so its Mac locks at once and
+        // does not wait `awayHold` for it. iOS says so only to an app still running (one swiped away from in front, or
+        // playing sound behind); a suspended one is ended unasked, its connection already gone, and its Mac waits.
+        NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.sayLeavingAtQuit()
+        }
+        // willTerminate does not always come (2026-12-16: swiped away from in front, the Mac heard nothing about every
+        // other time). The app's last window going does, first: the card swiped away in the switcher.
+        NotificationCenter.default.addObserver(forName: UIScene.didDisconnectNotification, object: nil, queue: .main) { [weak self] note in
+            guard let gone = note.object as? UIScene, gone.session.role == .windowApplication else { return }
+            let left = UIApplication.shared.connectedScenes.contains { $0 !== gone && $0.session.role == .windowApplication }
+            if !left { self?.sayLeavingAtQuit() }
+        }
         // The clipboard's chip looks when Sill becomes active (StreamClient+Clipboard).
         observeClipboardActivation()
         sound.setMuted(soundMuted)
@@ -3383,13 +3396,35 @@ final class StreamClient: ObservableObject {
         }
     }
 
+    /// Sill is being ended (willTerminate, or its last window gone): kind 205 to its Mac, and up to 300 ms on the main thread for the connection
+    /// to take it, since the process ends when this returns. The completion comes on the connection's own queue.
+    private func sayLeavingAtQuit() {
+        guard let c = connection else { return }
+        let bye = StreamMessage(kind: .leaving, timestamp: Date().timeIntervalSince1970, isKeyframe: false, payload: Data())
+        let taken = DispatchSemaphore(value: 0)
+        c.send(content: bye.serialized(), completion: .contentProcessed { _ in taken.signal() })
+        _ = taken.wait(timeout: .now() + 0.3)
+        // Closed here too: the app's last window can go while the process lives on, and the Mac locks at the close.
+        reconnect = nil
+        connection = nil
+        c.cancel()
+    }
+
     private func finishDisconnect() {
         freshPictureWait = nil
         reconnect = nil
         cancelRemoteDial()
+        // This fork's Mac locks at once for a Disconnect its person chose and waits for a device that only went to the
+        // background (StreamCoordinator's `awayHold`): kind 205 says which, sent ahead of the close. Another Mac skips it.
+        // The close waits for the connection to take it (a cancel right behind a send drops what was not yet written:
+        // the Mac never read it, 2026-12-16), or 500 ms. Straight to the connection, past the link's fences and holds.
         let c = connection
         connection = nil
-        c?.cancel()
+        if let c {
+            let bye = StreamMessage(kind: .leaving, timestamp: Date().timeIntervalSince1970, isKeyframe: false, payload: Data())
+            c.send(content: bye.serialized(), completion: .contentProcessed { _ in c.cancel() })
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { c.cancel() }
+        }
         tearDown(status: Self.lookingOnNetwork)
         updateDiscovery()
     }

@@ -54,6 +54,12 @@ final class PrivacyLock {
 
     // MARK: Inputs
 
+    /// This fork's wait for a device that went without Disconnect (the coordinator's `awayHold`): the next departure's.
+    func setDropWait(_ seconds: Double) { if testWait == nil { state.grace = seconds } }
+
+    /// The wait for the lock runs, or the lock asked for is being confirmed (the coordinator keeps this Mac's sound off).
+    var waiting: Bool { state.pending }
+
     /// The server's count of registered sessions changed.
     func sessions(_ count: Int) {
         run(state.sessions(count, at: now()))

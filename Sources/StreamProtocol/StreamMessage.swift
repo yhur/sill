@@ -146,6 +146,7 @@ public enum StreamMessageKind: UInt8 {
     case sideParameterSets = 202   // host → device: kind 0's payload, for the app's picture
     case sideFrame = 203           // host → device: kind 1's payload, for the app's picture
     case sideKeyframeRequest = 204 // device → host, empty: the app's picture waits for a keyframe
+    case leaving = 205             // device → host, empty: its person chose Disconnect; the session's end that follows is no drop
     case unknown = 255       // never sent: what parseHeader yields for a kind this build does not know
 }
 

@@ -367,7 +367,7 @@ let known: [(StreamMessageKind, UInt8)] = [
     (.fetchMenu, 27), (.gesture, 28), (.clipboard, 32), (.fileChunk, 34), (.audio, 43), (.keyframeRequest, 44), (.pen, 45),
     (.nextDisplay, 47), (.fileTransfer, 49), (.cursorKind, 50), (.unknown, 255),
     // This fork's app beside the monitor (SideApp).
-    (.sideApps, 200), (.sidePick, 201), (.sideParameterSets, 202), (.sideFrame, 203), (.sideKeyframeRequest, 204),
+    (.sideApps, 200), (.sidePick, 201), (.sideParameterSets, 202), (.sideFrame, 203), (.sideKeyframeRequest, 204), (.leaving, 205),
 ]
 for (kind, raw) in known {
     check(kind.rawValue == raw && StreamMessageKind(rawValue: raw) == kind, "kind \(raw) is \(kind)")

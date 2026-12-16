@@ -225,9 +225,9 @@ final class OutputMute {
     }
 
     /// What the coordinator knows now.
-    func look(on: Bool, sendAudio: Bool, listeners: Int, locked: Bool, quitting: Bool) {
+    func look(on: Bool, sendAudio: Bool, listeners: Int, locked: Bool, lockComing: Bool = false, quitting: Bool) {
         last = (SoundOnlyOnDevice.wanted(on: on, sendAudio: sendAudio, listeners: listeners, quitting: quitting,
-                                         locked: locked, holding: state.held?.sillMuted == true),
+                                         locked: locked, holding: state.held?.sillMuted == true, lockComing: lockComing),
                 SoundOnlyOnDevice.immediate(on: on, sendAudio: sendAudio, listeners: listeners, quitting: quitting),
                 SoundOnlyOnDevice.why(on: on, sendAudio: sendAudio, listeners: listeners, quitting: quitting))
         again()

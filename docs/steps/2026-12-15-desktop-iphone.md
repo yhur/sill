@@ -505,3 +505,62 @@ the code: a mouse's press was the Mac's anywhere in the window only with the pad
 (`mouseOwnsWindow`); upright the pad is the window's lower part, so a press with iOS's pointer anywhere else went to the
 picture (which leaves the mouse alone) or a button. Now the window is the mouse's wherever its travel goes to the Mac as
 it is (RawMouse). Read from the code, not seen on the device before the change. He tried it and Escape: "good".
+
+docs/SETUP.md (2026-12-16, "let's document the setup procedures such as this and the assisitivetouch on, show keyboard,
+default write and so on"): the Mac's permissions and switches, the iPhone's AssistiveTouch, Show Onscreen Keyboard and
+Pointer Control. An iPhone app cannot hide AssistiveTouch's pointer; Pointer Control's size and colour made it "a
+little bit better".
+
+## The Mac waits for a device in the background (2026-12-16)
+
+Yoonseok: "while working remote, the user need to put this app to background so he/she can check with other iphone/ipad
+apps. currently, I need to relogin every time. can we make it stay connected until the user explicitly kill the app? or we
+introduce a way to disconnect". Why he typed the password each time: iOS stops a background app's network, the Mac saw
+its last device leave, and this fork locks at once then (`lockWaitNow`, 2026-12-15). A session cannot stay open from an
+iOS app in the background, so the Mac waits instead:
+- The device says kind 205 (`leaving`, empty) ahead of the close when its person chose Disconnect. Another Mac skips it.
+- The Mac locks at once after a 205 or its own user's cut; after any other end it waits `awayHold` seconds (the
+  defaults; 1800 unset, 0 the lock at once as before), unlocked. It is upstream's wait for a dropped connection with a
+  longer number: `Departure.held` decides `DarkenPolicy.dropped`, PrivacyLock's `dropWait` and PrivacyScreen's
+  `lockGrace` are the hold, and the Virtual Desktop's grace is at least as long, so the mirror stays and the device is
+  back in the same desktop without a password. This fork's keys do not lock under the dark (the start line:
+  "keys and clicks on this Mac reach its apps"), so the input mask stays on through the wait (`lookAtInputMask`) and
+  ⌃⌘Q with the password takes the Mac back in it too (`askTakeBack`, `tookBackHere` with no session).
+- Not known to the Mac: Sill ended by a swipe in the app switcher. A suspended app is told nothing, so that end waits
+  the hold too.
+"if I stop the iphone app while youtube is playing, then the macbook resume streaming audio": the log had the Mac's
+speakers back 0.5 s before the lock (no listener, not locked yet). `SoundOnlyOnDevice.wanted` takes `lockComing`: a
+device Sill muted stays muted while a device is connected, in the gap between the two callbacks (`lastJustLeft`) and
+while the lock's wait runs; it plays again at an unlock or a take-back at the Mac.
+Built; not tried: the wait, the return without a password, the key at the Mac in the wait, the speakers.
+
+## Backlog
+
+- **Two fingers back and forward only sometimes work** (2026-12-15; iPhone 1 in 2, iPad worse; "I see some pulling
+  starts and give up"). The Mac's `Scroll trace:` lines show gestures of 268 to 876 pt and coasts of 1,214 to 3,225 pt
+  over 0.8 to 3.1 s, so the swipes are not too small; the cause is not found. Left for now (Yoonseok, 2026-12-16: "put
+  it on the backlog and let's forget it for now"). The trace line in InputInjector stays until it is taken up.
+
+"30 min is good. can this be configurable?", "can it be configured via the mac SILL app settings?": Settings › Devices,
+Wait for a device in the background (AwayHold.swift: at once, 5, 15, 30 minutes, 1, 2 hours), in the place of Wait before
+locking, which this fork does not use. The picker writes `awayHold`; the coordinator applies a change of the defaults to
+the next departure (`awayHoldChanged`). display-wake counts 44 kinds with 205.
+
+"if this option can be included in the settings, what about other 'default write' things?": Settings › Devices, Remote
+use: the five switches (`ForkSwitch`: blankByMirror, maskLocalInput, cursorInPicture, pointerEcho, sendSilence), each a
+toggle on the key its reader already reads; `pointerEchoOn` is read at each hello now, not once at launch.
+Then four rows: `cursorInPicture` lost its row and is on unless the key says no ("these two are for one feature, right?
+can this be just one config button"), Smooth pointer is `pointerEcho`; and blankByMirror's row is Hide this Mac's
+screens by mirroring, since the screens show nothing with it off too (the black).
+
+Tried on 2026-12-16 (yPhone, yPad), and three faults found by the Mac's log:
+- Disconnect never reached the Mac ("the mac should change to login screen. currently it is black and needs
+  ctrl-cmd-Q"): `finishDisconnect` cancelled the connection right behind the send, which dropped kind 205. The close now
+  waits for the connection to take it, or 500 ms. After it: "disconnected by choice; this Mac locks now", locked 0.7 s on.
+- "if I swipe the app away in the task list, it should disconnect": kind 205 at willTerminate and when the app's last
+  window disconnects (willTerminate alone came about every other time), 300 ms on the main thread for the send. A
+  suspended app is ended unasked, so one swiped away after a while behind still waits `awayHold`; told to Yoonseok.
+- Locked, and the screen black at a key ("pressing space on the black screen ... stays black"): a device that typed the
+  password and left within `blankLitHold` (15 s) left the mirrored screen's colour table black until the hold ran out.
+  `blackMirrors` drops the hold while no device is connected. Yoonseok: "it works well now".
+Not run again in full: Tests/checks/run-all.sh (88 of 89 before these, display-wake's count fixed after).

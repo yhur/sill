@@ -156,7 +156,7 @@ package enum PrivacyPolicy {
         /// Only after a device away from home (HostConfig.lockOnlyAfterAway): read at the last departure.
         private(set) var onlyAway: Bool
         /// A dropped connection's wait, at least (`PrivacyPolicy.grace`, or a test host's SILL_TEST_PRIVACY_GRACE).
-        let grace: Double
+        var grace: Double
         /// The wait after a device that left (Settings' Wait before locking, HostConfig.lockWait: 5 or 30 s), or a test
         /// host's SILL_TEST_PRIVACY_GRACE: read at the last departure.
         private(set) var wait: Double

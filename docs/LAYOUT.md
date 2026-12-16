@@ -1494,6 +1494,11 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   until 2026-11-12, in their old order, frozen. `Scripts/steps.sh` makes this branch's (`new`), lists
   the newest (`list`) and finds one (`find 349`); `Scripts/migrate-notes.py` moves the notes of a
   branch opened before then out of CLAUDE.md, the checks' table and ci.yml once it merges main.
+- `Sources/SillHost/AwayHold.swift` — this fork's wait for a device that went to the background before the Mac locks:
+  the defaults key, Settings' choices and their words (Settings › Devices' picker, StreamCoordinator's `awayHold`);
+  and `ForkSwitch`, the fork's four other switches as Settings › Devices' Remote use rows, each on its defaults key.
+- `docs/SETUP.md` — this fork's setup outside the code: the Mac's permissions and its `defaults` switches, and the
+  iPhone's AssistiveTouch, on-screen keyboard and pointer settings for a mouse.
 - `docs/DEVELOPMENT.md` — building, running and testing from source; the
   README's developer material until 2026-09-25, so a plan's "README" means a
   section there: the toolchain, make-app.sh, Sill.app's menu and Quality, the

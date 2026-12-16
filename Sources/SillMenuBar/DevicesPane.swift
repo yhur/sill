@@ -77,6 +77,7 @@ struct DevicesPane: View {
     @Binding var lockSleepsDisplay: Bool
     @Binding var lockOnlyAfterAway: Bool
     @Binding var lockWait: HostConfig.LockWait
+    @AppStorage(AwayHold.key) private var awayHold = AwayHold.unset
     /// Darken this Mac's screen (HostConfig.darkenScreen; docs/privacy-mode-plan.md, part 2), and the rows shown under it
     /// while it is on: Only while a device is away from home (HostSettings.darkenOnlyAway, which the scope is made from:
     /// DarkenPolicy.scope), A key or click on this Mac locks it (HostConfig.darkenKeysLock), Hide the pointer too
@@ -203,20 +204,25 @@ struct DevicesPane: View {
                         Toggle(PrivacyPolicy.Words.unlockHereToggle, isOn: $lockNotAfterUnlockHere)
                     }
                     // Noah, 2026-12-08: "Make it a choice of 5 or 30 like darkening has" (its footnote says a drop's 30).
-                    Picker(PrivacyPolicy.Words.waitPicker, selection: $lockWait) {
-                        ForEach(HostConfig.LockWait.allCases, id: \.self) { wait in
-                            Text(PrivacyPolicy.Words.seconds(wait.seconds)).tag(wait)
-                        }
+                    // This fork: Wait before locking's 5 or 30 s is unused (the lock is at once after Disconnect); in its
+                    // place, how long the Mac waits for a device that went to the background (AwayHold).
+                    Picker(AwayHold.picker, selection: $awayHold) {
+                        ForEach(AwayHold.choices, id: \.self) { s in Text(AwayHold.name(s)).tag(s) }
+                        if !AwayHold.choices.contains(awayHold) { Text("\(Int(awayHold)) seconds").tag(awayHold) }
                     }
                     if let warning = privacyLock.warning {
                         Warning(warning)
                     }
                 }
             } footer: {
-                Footnote(lockAfterSession ? PrivacyPolicy.Words.footnoteOn(lockWait.seconds, drop: PrivacyPolicy.grace, sleeps: lockSleepsDisplay,
-                                                                           onlyAway: lockOnlyAfterAway,
-                                                                           unlockHere: darkenScreen && lockNotAfterUnlockHere)
-                                          : PrivacyPolicy.Words.footnoteOff)
+                Footnote(lockAfterSession ? AwayHold.footnote(awayHold) : PrivacyPolicy.Words.footnoteOff)
+            }
+            Section {
+                ForEach(ForkSwitch.allCases, id: \.self) { ForkSwitchRow(which: $0) }
+            } header: {
+                Text(ForkSwitch.header)
+            } footer: {
+                Footnote(ForkSwitch.footnote)
             }
             pairedDevices
         }
@@ -320,5 +326,25 @@ struct PairedDeviceRow: View {
     static func day(_ date: Date, now: Date) -> String {
         let sameYear = Calendar.current.component(.year, from: date) == Calendar.current.component(.year, from: now)
         return sameYear ? date.formatted(.dateTime.month(.abbreviated).day()) : date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+}
+
+/// One of this fork's switches (ForkSwitch): a toggle on its own defaults key, with a line under it.
+private struct ForkSwitchRow: View {
+    let which: ForkSwitch
+    @AppStorage private var on: Bool
+
+    init(which: ForkSwitch) {
+        self.which = which
+        _on = AppStorage(wrappedValue: which.unset, which.key)
+    }
+
+    var body: some View {
+        Toggle(isOn: $on) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(which.title)
+                Text(which.detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

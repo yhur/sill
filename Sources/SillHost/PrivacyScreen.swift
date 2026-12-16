@@ -143,7 +143,10 @@ final class PrivacyScreen {
     /// `real`: Sill.app itself (DarkenPolicy.darkensForReal, the lock's rule): its black windows, its watch on this Mac's
     /// own input, its locker and its watchdog act. Anything else gets the dry run: DryCurtain, a test host's FileInput,
     /// ScreenLocker's and PrivacyWatchdog's dry runs. `testHost`: whether the TEST ONLY hooks count.
-    init(config: HostConfig, real: Bool, testHost: Bool, status: HostStatus, gate: LockGate,
+    /// A test host's SILL_TEST_PRIVACY_GRACE set the lock's wait: `setLockGrace` leaves it.
+    private let testGrace: Bool
+
+    init(config: HostConfig, real: Bool, testHost: Bool, status: HostStatus, gate: LockGate, lockGrace hold: Double? = nil,
          environment: [String: String] = ProcessInfo.processInfo.environment) {
         hooks = DarkenPolicy.testHooks(testHost: testHost, environment: environment)
         let lockHooks = PrivacyPolicy.testHooks(testHost: testHost, environment: environment)
@@ -174,7 +177,8 @@ final class PrivacyScreen {
         let scope = config.darkenScreen
         testWait = lockHooks.grace
         let wait = lockHooks.grace ?? config.darkenWait.seconds
-        let lockGrace = lockHooks.grace ?? DarkenPolicy.lockGrace
+        let lockGrace = lockHooks.grace ?? hold ?? DarkenPolicy.lockGrace
+        testGrace = lockHooks.grace != nil
         state = DarkenPolicy.State(scope: scope, keysLock: config.darkenKeysLock, lockAfterSession: config.lockAfterSession,
                                    wait: wait, hidesPointer: config.darkenHidesPointer, coversDrops: config.darkenCoversDrops,
                                    voiceOverLocks: config.darkenVoiceOverLocks, lockGrace: lockGrace)
@@ -199,6 +203,10 @@ final class PrivacyScreen {
     /// The registered sessions now (cut off ones left out), away from home and at home. At a connect the coordinator
     /// calls this before it declares the connect's user activity, so a sleeping panel lights up black (rule 5). At a
     /// departure, how it ended (StreamServer's `Departure`, run 9): a dropped connection keeps the old cover.
+    /// This fork's wait for a device that went without Disconnect (the coordinator's `awayHold`): how long the dark holds
+    /// for the lock that follows it, from the next departure on.
+    func setLockGrace(_ seconds: Double) { if !testGrace { state.lockGrace = seconds } }
+
     func sessions(away: Int, home: Int, plain: Int = 0, departure: DarkenPolicy.Departure? = nil) {
         let now = now()
         if state.scope != .off { run(state.screens(screenIDs().count, at: now)) }

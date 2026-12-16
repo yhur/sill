@@ -147,20 +147,52 @@ package final class StreamCoordinator {
     /// here), and a dropped connection the same (his clarification: "the screen is black or asks the user to press
     /// ctrl-cmd-q. I want it to pass this and to show the login panel right away"): the device types the password again.
     private static let lockWaitNow = 0.0
+    /// Then (Yoonseok, 2026-12-16: "while working remote, the user need to put this app to background so he/she can check
+    /// with other iphone/ipad apps. currently, I need to relogin every time. can we make it stay connected until the user
+    /// explicitly kill the app? or we introduce a way to disconnect"): iOS stops a background app's network, so the
+    /// session cannot stay; the Mac waits for the device instead. The lock at once is for a device whose person chose
+    /// Disconnect (kind 205, `saidLeaving`) or that this Mac's own user cut off; any other end (Sill in the background,
+    /// a broken connection, Sill ended by iOS) waits this long first, unlocked: dark as during the session
+    /// (DarkenPolicy's wait for a dropped connection, the Virtual Desktop kept), its sound off (`lookAtOutputMute`), and a
+    /// key or click at it locks it at once (DarkenPolicy rule 7). `awayHold` in the defaults, seconds; 0: no wait, as before.
+    /// Settings › Devices sets it (DevicesPane's picker writes the key), and it counts from the next departure on
+    /// (`awayHoldChanged`, at each change of the defaults).
+    private static var awayHold: Double {
+        guard let set = (UserDefaults.standard.object(forKey: AwayHold.key) as? NSNumber)?.doubleValue else { return AwayHold.unset }
+        return max(0, set)
+    }
+    private var awayHoldApplied = StreamCoordinator.awayHold
+    private var awayHoldObserver: NSObjectProtocol?
+    private func awayHoldChanged() {
+        let now = Self.awayHold
+        guard now != awayHoldApplied else { return }
+        awayHoldApplied = now
+        privacy.setDropWait(now)
+        darken.setLockGrace(max(DarkenPolicy.lockGrace, now))
+        if testVirtualDesktopGrace == nil { desktopLife.graceSeconds = max(config.virtualDesktopWait.seconds, now) }
+        print("Session: this Mac waits \(Int(now)) s for a device that went without Disconnect, from the next one on.")
+    }
+    /// The devices that said kind 205 (their person chose Disconnect), until their session ends.
+    private var saidLeaving: Set<ObjectIdentifier> = []
+    /// The last device went and the lock's wait has not started yet (between the two callbacks): the sound stays off.
+    private var lastJustLeft = false
     private let inputMask = LocalInputMask()
     private let takeBack = TakeBack()
     /// ⌃⌘Q, the Mac's password and Return at the Mac while a device is connected (LocalInputMask's `onTakeBack`): the
     /// password right, its person takes the Mac back as a login at the Mac does; wrong, nothing changes (TakeBack).
     private func askTakeBack(_ keys: [TakeBack.Key]) {
-        guard blankForReal, !connections.isEmpty, !lockReading.locked, !shuttingDown else { return }
+        guard blankForReal, !connections.isEmpty || privacy.waiting, !lockReading.locked, !shuttingDown else { return }
         takeBack.check(keys) { [weak self] ok in
-            guard let self, ok, !self.connections.isEmpty else { return }
-            print("Taken back at this Mac itself: its \(self.connections.count == 1 ? "device is" : "devices are") disconnected.")
+            guard let self, ok, !self.connections.isEmpty || self.privacy.waiting else { return }
+            print(self.connections.isEmpty ? "Taken back at this Mac itself while it waited for its device: it will not lock."
+                  : "Taken back at this Mac itself: its \(self.connections.count == 1 ? "device is" : "devices are") disconnected.")
             self.privacy.unlocked(here: true)       // not locked when the device leaves: its person is here
             self.darken.tookBackHere()              // lit now, with no wait after the device leaves
             self.desktopLife.release(at: CFAbsoluteTimeGetCurrent())    // and the Virtual Desktop gone with it
             self.server.dropAll(Goodbye.takenBackAtMac())
             self.endBlank(why: "taken back at this Mac itself")
+            self.lookAtOutputMute()
+            self.lookAtInputMask()
         }
     }
     /// The devices that draw the pointer from the Mac's position while they move it (PointerEcho), and whether the
@@ -169,7 +201,10 @@ package final class StreamCoordinator {
     private var pipelineCursorIn = false
     private var inputMaskSessions = 0
     private func lookAtInputMask() {
-        inputMask.set(blankForReal && LocalInputMask.allowed && inputMaskSessions > 0 && !lockReading.locked && !shuttingDown)
+        // And while this Mac waits, unlocked, for a device that went to the background (`awayHold`): this fork's keys and
+        // clicks reach the Mac's apps under the dark (Darken's keys do not lock here), so the mask keeps them out then too.
+        let waits = privacy.waiting || lastJustLeft
+        inputMask.set(blankForReal && LocalInputMask.allowed && (inputMaskSessions > 0 || waits) && !lockReading.locked && !shuttingDown)
     }
     // An app beside the monitor (SideApp; the extension at this file's end): its capture and encoder, next to the
     // desktop's; the app shown, its window and the device that picked it; the devices whose hello takes it.
@@ -636,7 +671,7 @@ package final class StreamCoordinator {
                                                  stops: displaysHook.stops != nil, wait: config.virtualDesktopWait.seconds)
         testVirtualDesktop = vdHook.on
         testVirtualDesktopGrace = vdHook.grace
-        desktopLife = VirtualDesktopLife(grace: vdHook.grace ?? config.virtualDesktopWait.seconds)
+        desktopLife = VirtualDesktopLife(grace: vdHook.grace ?? max(config.virtualDesktopWait.seconds, Self.awayHold))
         let vdSteps = VirtualDesktopSize.testSteps(environment: env, on: vdHook.on)
         testVirtualDesktopKnobs = vdSteps.knobs
         let appsHook = VirtualDesktopApps.TestApps.read(environment: env, testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
@@ -657,14 +692,14 @@ package final class StreamCoordinator {
                          guardHook.line].compactMap { $0 } + vdHook.lines + [vdSteps.line, encoderHook.line, appsHook.line].compactMap { $0 }
         status = HostStatus()
         privacy = PrivacyLock(on: config.lockAfterSession, sleeps: config.lockSleepsDisplay, onlyAway: config.lockOnlyAfterAway,
-                              spares: Self.sparesUnlockHere(config), wait: Self.lockWaitNow, dropWait: Self.lockWaitNow,
+                              spares: Self.sparesUnlockHere(config), wait: Self.lockWaitNow, dropWait: Self.awayHold,
                               real: PrivacyPolicy.locksForReal(synthetic: synthetic, bundled: !testHooks),
                               testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
                               status: status, gate: SessionLock.shared.gate)
         blankForReal = DarkenPolicy.darkensForReal(synthetic: synthetic, bundled: !testHooks)
         darken = PrivacyScreen(config: config, real: DarkenPolicy.darkensForReal(synthetic: synthetic, bundled: !testHooks),
                                testHost: DoorPolicy.isTestHost(advertises: !synthetic, bundled: !testHooks),
-                               status: status, gate: SessionLock.shared.gate)
+                               status: status, gate: SessionLock.shared.gate, lockGrace: max(DarkenPolicy.lockGrace, Self.awayHold))
         outputMute = OutputMute(real: DarkenPolicy.darkensForReal(synthetic: synthetic, bundled: !testHooks))
         var home = StreamServer.HomeDoorMode.plain
         if homePairing, let remote {
@@ -740,6 +775,8 @@ package final class StreamCoordinator {
         inputMask.onTakeBack = { [weak self] keys in self?.askTakeBack(keys) }
         darken.onUnlockedHere = { [weak self] here in
             self?.privacy.unlocked(here: here)
+            self?.lookAtOutputMute()        // the wait ended with its person here: this Mac's sound back
+            self?.lookAtInputMask()
             // This fork: an unlock at the Mac itself lets every device go (LocalInputMask's notes).
             guard let self, here, self.blankForReal, LocalInputMask.allowed, !self.connections.isEmpty else { return }
             print("Unlocked at this Mac itself: its \(self.connections.count == 1 ? "device is" : "devices are") disconnected.")
@@ -853,9 +890,20 @@ package final class StreamCoordinator {
             self?.encoderBox.current?.requestKeyframe()
         }
         server.onSideKeyframeNeeded = { [sideEncoderBox] in sideEncoderBox.current?.requestKeyframe() }
+        awayHoldObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.awayHoldChanged() }
+        }
         server.onClientDisconnected = { [weak self] connection, departure in
             Task { @MainActor in
                 guard let self else { return }
+                // This fork: a drop is whatever its person did not choose (`awayHold`).
+                var departure = departure
+                let chose = self.saidLeaving.remove(ObjectIdentifier(connection)) != nil
+                departure.held = !(chose || departure.byMac == .cutOff)
+                if self.connections.count == 1, self.connections[ObjectIdentifier(connection)] != nil { self.lastJustLeft = true }
+                print(departure.held == true
+                      ? "Session: the device went without Disconnect; this Mac waits \(Int(Self.awayHold)) s for it before it locks."
+                      : "Session: the device was disconnected by choice; this Mac locks now.")
                 // Lock this Mac when the last device leaves: how it ended, before the count it changes (the server calls
                 // this before onClientCountChanged, and each Task runs on the main actor in the order it was made): a
                 // dropped connection waits 30 s whatever Wait before locking says (2026-12-08).
@@ -919,6 +967,8 @@ package final class StreamCoordinator {
                 // Lock this Mac when the last device leaves: every registered session counts, and only those (a
                 // pairing connection, one the device gate refuses and one an update's hold sends away never are).
                 self.privacy.sessions(count)
+                self.lastJustLeft = false
+                self.lookAtOutputMute()
                 self.echoTakers = self.echoTakers.filter { self.connections[$0] != nil }
                 self.inputMaskSessions = count
                 self.lookAtInputMask()
@@ -960,6 +1010,10 @@ package final class StreamCoordinator {
         // Each message with the gate's reading as it arrived (the network queue's): judged by the more
         // restrictive of that and the reading when it is handled (LockPolicy.restrictive).
         server.onMessage = { [weak self] message, connection, arrived in
+            if message.kind == .leaving {
+                Task { @MainActor in self?.saidLeaving.insert(ObjectIdentifier(connection)) }
+                return
+            }
             Task { @MainActor in await self?.handle(message, from: connection, arrived: arrived) }
         }
         catalog.onWindowsChanged = { [weak self] infos in
@@ -1435,7 +1489,7 @@ package final class StreamCoordinator {
         // shorter wait already over removes it now (the spacing still holds), and a longer one keeps it. A test host's own
         // grace (SILL_TEST_VD_GRACE) stays.
         if old.virtualDesktopWait != next.virtualDesktopWait, testVirtualDesktopGrace == nil {
-            desktopLife.graceSeconds = next.virtualDesktopWait.seconds
+            desktopLife.graceSeconds = max(next.virtualDesktopWait.seconds, Self.awayHold)
             lookAtVirtualDesktop()
         }
         // Its chosen size or rate, or the Resolution its capture runs at: what this Mac's encoder carries of it (part B).
@@ -3154,7 +3208,7 @@ package final class StreamCoordinator {
             // the picture, for a device that shows it on an external display and draws no arrow there. Read at each
             // capture start, never changed on a running stream (WindowCapture.start: that wedged it on macOS 27).
             // Left out for a device that draws the pointer from the Mac's position itself (PointerEcho).
-            let cursorInPicture = UserDefaults.standard.bool(forKey: "cursorInPicture") && echoTakers.isEmpty
+            let cursorInPicture = (UserDefaults.standard.object(forKey: "cursorInPicture") as? Bool ?? true) && echoTakers.isEmpty
             pipelineCursorIn = cursorInPicture
             try await capture.start(filter: filter, width: width, height: height, fps: fps, showsCursor: cursorInPicture, sourceRect: sourceRect,
                                     scaleWords: CaptureScale.words(knob: captureScale, displayScale: displayScale))
@@ -4098,8 +4152,11 @@ package final class StreamCoordinator {
     /// while this Mac stays locked; never while quitting; back after (OutputMute). From every change of the sound's status
     /// or its devices' count (`showAudio`), a change of either switch (`adopt`), a lock or unlock (`lockChanged`), and Quit.
     private func lookAtOutputMute() {
+        // Still unlocked with its device gone or going: a device is connected but none plays (the last is leaving),
+        // or the lock's wait runs. Off with Lock this Mac when the last device leaves off: no lock is coming.
+        let coming = config.lockAfterSession && (privacy.waiting || lastJustLeft || !connections.isEmpty)
         outputMute.look(on: config.soundOnlyOnDevice, sendAudio: config.sendAudio, listeners: audioListeners,
-                        locked: lockReading.locked, quitting: shuttingDown)
+                        locked: lockReading.locked, lockComing: coming, quitting: shuttingDown)
     }
 
     // MARK: Virtual display lifecycle
@@ -4884,7 +4941,9 @@ package final class StreamCoordinator {
     /// (its unlock would show the desktop on this screen until the reading settled), and at the unlock.
     private func blackMirrors() {
         guard !blankMirrored.isEmpty else { return }
-        let lit = lockReading.locked && CFAbsoluteTimeGetCurrent() - blankDeviceTypedAt > Self.blankLitHold
+        // With no device connected nothing types at the lock screen, so the hold is over: a device that unlocked and left
+        // inside it found the screen black, its lock screen unseen, until the hold ran out (2026-12-16).
+        let lit = lockReading.locked && (connections.isEmpty || CFAbsoluteTimeGetCurrent() - blankDeviceTypedAt > Self.blankLitHold)
         if lit {
             if !blankLit {
                 blankLit = true

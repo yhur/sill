@@ -34,8 +34,11 @@ enum SoundOnlyOnDevice {
     /// runs (a lock stops it, and the Mac's speakers must not play at its lock screen: Yoonseok, 2026-12-14, "I don't want
     /// anyone to notice when I'm using it remotely"); and, once no device is, while this Mac stays locked (or off
     /// console) with a device Sill muted still held (`holding`), so its sound comes back only at an unlock.
-    static func wanted(on: Bool, sendAudio: Bool, listeners: Int, quitting: Bool, locked: Bool = false, holding: Bool = false) -> Bool {
-        on && !quitting && (sendAudio && listeners > 0 || locked && holding)
+    /// `lockComing` (this fork, 2026-12-16: "if I stop the iphone app while youtube is playing, then the macbook resume
+    /// streaming audio"): the last device went and this Mac waits for it, or for its lock, still unlocked. As `locked`.
+    static func wanted(on: Bool, sendAudio: Bool, listeners: Int, quitting: Bool, locked: Bool = false, holding: Bool = false,
+                       lockComing: Bool = false) -> Bool {
+        on && !quitting && (sendAudio && listeners > 0 || (locked || lockComing) && holding)
     }
 
     /// Whether a release lets the device play at once: the sound stopped for good, not for a moment.

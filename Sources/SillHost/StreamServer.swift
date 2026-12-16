@@ -343,7 +343,7 @@ final class StreamServer {
     private var pointerSampler: DispatchSourceTimer?
     /// PointerEcho's switch on this Mac: on unless `defaults write com.tosshub.sill.mac pointerEcho -bool false` (then every
     /// device is served as before, the pointer in the picture if `cursorInPicture` says so). Read once.
-    static let pointerEchoOn = UserDefaults.standard.object(forKey: "pointerEcho") as? Bool ?? true
+    static var pointerEchoOn: Bool { UserDefaults.standard.object(forKey: "pointerEcho") as? Bool ?? true }
     private var pointerSamplerInterval = 0.0
 
     /// On `queue`: one sample of the Mac's pointer, and to every ready device that is not moving it a

@@ -114,8 +114,9 @@ for raw in 0...255 {
 }
 // A kind added to the wire fails this until it is decided here (and in the rule).
 // 43 since this fork's five kinds for an app beside the monitor (200–204, SideApp): none is decided a person at the
-// device by the rule, the pick (201) included, as the fork left it.
-eq(kinds, 43, "every kind there is decided (a new kind: say here whether it is a person at the device)")
+// device by the rule, the pick (201) included, as the fork left it. 44 with 205, a device saying its person chose
+// Disconnect: no reason to wake the display the device is leaving.
+eq(kinds, 44, "every kind there is decided (a new kind: say here whether it is a person at the device)")
 for (raw, what) in [(6, "a pick, the device's own Desktop request among them"), (9, "the viewport"), (17, "a settings change"),
                     (21, "show your pairing code"), (27, "a menu fetched"), (32, "the clipboard"),
                     (43, "the Mac's sound, which only a host sends"), (44, "a keyframe request"),
