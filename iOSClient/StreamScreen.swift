@@ -269,6 +269,10 @@ private struct KeyboardFit: Equatable {
     var top: CGFloat = 0
     var bottom: CGFloat = 0
     var overflow: CGFloat = 0
+    /// An iPhone on its side (no monitor): the picture stays as it lies and only moves up at a drag in the margin at
+    /// its left, which ends at `left` (the screen's x).
+    var phone = false
+    var left: CGFloat = 0
 }
 
 enum ScreenLayout: Hashable {
@@ -362,7 +366,7 @@ struct StreamScreen: View {
     /// as the screen less `keyboardBar` each side, its bottom on the keyboard's edge, and what of it is above the
     /// screen's top comes down with the scroll bar (`keyboardScroll`: 0, the picture's foot on the keyboard).
     private var keyboardFit: KeyboardFit {
-        guard DuoLayout.barStays, !external.active, keyboardShown, let frame = keyboardFrame.frame, restPanel.height > 0 else { return KeyboardFit() }
+        guard DuoLayout.barStays || soloLandscape, !external.active, keyboardShown, let frame = keyboardFrame.frame, restPanel.height > 0 else { return KeyboardFit() }
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         guard let window, frame.maxY >= window.bounds.height - 1 else { return KeyboardFit() }
         // An app shown alone in the desktop's place has its own picture and shape (Yoonseok, 2026-12-15: "for the App
@@ -376,6 +380,15 @@ struct StreamScreen: View {
         let wide = known ? high * video.width / video.height : restPanel.width
         let top = window.safeAreaInsets.top, bottom = frame.minY
         guard high > 0, wide > 0, bottom > top, restPanel.midY + high / 2 > bottom else { return KeyboardFit() }
+        // An iPhone on its side with no monitor (Yoonseok, 2026-12-17: "for the iphone landscale with no moniter, we
+        // just need to add 'move up/down' gesture. and for iphone, the left vertical strip is already there, so finger
+        // there moving up/down moves the screen"): the picture lies as it did, the keyboard over its foot, and a drag
+        // in the margin at its left (`keyboardPhoneHandle`) brings it up, to its foot on the keyboard at most.
+        if !DuoLayout.barStays {
+            let under = restPanel.midY + high / 2 - bottom
+            return KeyboardFit(active: true, scale: 1, lift: min(max(0, keyboardScroll), under).rounded(),
+                               top: 0, bottom: bottom, overflow: under, phone: true, left: restPanel.midX - wide / 2)
+        }
         // The iPad experiment (Yoonseok, 2026-12-17: "not to resize the screen for the keyboard ... just shifted up to
         // show the full desktop from the top edge of the pad. Rather, make left margin the handle to move the entire
         // desktop screen up/down"): the picture keeps its size, its top goes to the screen's top (the bar away, as
@@ -453,6 +466,19 @@ struct StreamScreen: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+    /// An iPhone's handle (`keyboardFit`): the margin at the picture's left, from the screen's top to the keyboard,
+    /// where a finger going up or down moves the picture. Nothing is drawn. `origin`: this view's on the screen.
+    private func keyboardPhoneHandle(_ fit: KeyboardFit, size: CGSize, origin: CGPoint) -> some View {
+        Color.clear
+            .frame(width: max(0, fit.left), height: max(0, fit.bottom - fit.top))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 4)
+                .onChanged { keyboardScrolled(by: $0.translation.height, overflow: fit.overflow) }
+                .onEnded { _ in keyboardScrollFrom = nil })
+            .accessibilityHidden(true)
+            .offset(x: -origin.x, y: fit.top - origin.y)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
     /// The right edge's controls are in (`keyboardEdges`); they go again five seconds after the last use.
     @State private var keyboardSideIn = false
@@ -1784,7 +1810,7 @@ struct StreamScreen: View {
             // The keyboard's coming and going moves it; the scroll bar's drag does not wait for an animation.
             .animation(.easeOut(duration: 0.25), value: fit.active)
             .onChange(of: fit.active) { _, _ in keyboardScroll = 0; keyboardScrollFrom = nil; keyboardSideIn = false }
-            .background(KeyboardEdgePans(enabled: fit.active,
+            .background(KeyboardEdgePans(enabled: fit.active && !fit.phone,
                                          onSide: { keyboardSideMoved($0, travel: $1, overflow: fit.overflow) }))
             .onReceive(zoom.objectWillChange) { _ in
                 DispatchQueue.main.async { let now = zoom.zoom.isZoomed; if now != zoomedNow { zoomedNow = now } }
@@ -1792,7 +1818,13 @@ struct StreamScreen: View {
             .onAppear { zoomedNow = zoom.zoom.isZoomed }
             .overlay {
                 if fit.active {
-                    GeometryReader { g in keyboardEdges(fit, size: g.size, origin: g.frame(in: .global).origin) }
+                    GeometryReader { g in
+                        if fit.phone {
+                            keyboardPhoneHandle(fit, size: g.size, origin: g.frame(in: .global).origin)
+                        } else {
+                            keyboardEdges(fit, size: g.size, origin: g.frame(in: .global).origin)
+                        }
+                    }
                 }
             }
             // Solo: the bar over the picture, in from the left at the swipe from the left edge (`showChrome`), away
