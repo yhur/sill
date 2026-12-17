@@ -87,8 +87,8 @@ final class RevealEdgePan: UIPanGestureRecognizer {
 
     /// Which edge it watches. `.leftIn` is the swipe in above. `.rightIn` is the iPad experiment's (StreamScreen's
     /// `KeyboardEdgePans`, while the picture is lifted over the software keyboard): a swipe in from the right edge
-    /// (the controls), judged by the same EdgeSwipe rule with its points mirrored. The experiment's handle that
-    /// moves the picture is a `.leftIn` too: in from the left edge, then up or down.
+    /// (the controls, and then up or down to move the picture), judged by the same EdgeSwipe rule with its points
+    /// mirrored.
     enum Kind { case leftIn, rightIn }
     var kind: Kind = .leftIn
     /// Where the judged touch landed, in the window's own space (the rule's points are turned for the kind).

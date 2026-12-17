@@ -295,30 +295,25 @@ extension View {
     }
 }
 
-/// The iPad experiment's two edge strokes while the picture is lifted over the software keyboard, on the window as
-/// full screen's swipe in is (RevealEdgePan: a touch in the band is held only until it is judged, so a tap or any
-/// other stroke at the edge goes on to the Mac): a drag up or down in the left band (`onHandle`: its state and how
-/// far down the finger has gone) and a swipe in from the right edge (`onSide`: its state and how far in).
+/// The iPad experiment's edge stroke while the picture is lifted over the software keyboard, on the window as full
+/// screen's swipe in is (RevealEdgePan: a touch in the band is held only until it is judged, so a tap or any other
+/// stroke at the edge goes on to the Mac): a swipe in from the right edge, which may then go up or down (`onSide`:
+/// its state and how far down the finger has gone since it began).
 private struct KeyboardEdgePans: UIViewRepresentable {
     var enabled: Bool
-    var onHandle: (UIGestureRecognizer.State, CGFloat) -> Void
     var onSide: (UIGestureRecognizer.State, CGFloat) -> Void
 
     func makeUIView(context: Context) -> Anchor { Anchor() }
 
     func updateUIView(_ anchor: Anchor, context: Context) {
-        anchor.handle.isEnabled = enabled
         anchor.side.isEnabled = enabled
-        anchor.onHandle = onHandle
         anchor.onSide = onSide
     }
 
     static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
 
     final class Anchor: UIView {
-        let handle = RevealEdgePan(target: nil, action: nil)
         let side = RevealEdgePan(target: nil, action: nil)
-        var onHandle: (UIGestureRecognizer.State, CGFloat) -> Void = { _, _ in }
         var onSide: (UIGestureRecognizer.State, CGFloat) -> Void = { _, _ in }
         private weak var host: UIWindow?
 
@@ -326,9 +321,6 @@ private struct KeyboardEdgePans: UIViewRepresentable {
             super.init(frame: .zero)
             isUserInteractionEnabled = false
             isAccessibilityElement = false
-            handle.kind = .leftIn
-            handle.isEnabled = false
-            handle.addTarget(self, action: #selector(handleChanged))
             side.kind = .rightIn
             side.isEnabled = false
             side.addTarget(self, action: #selector(sideChanged))
@@ -340,19 +332,16 @@ private struct KeyboardEdgePans: UIViewRepresentable {
             guard let window else { detach(); return }
             guard host !== window else { return }
             detach()
-            window.addGestureRecognizer(handle)
             window.addGestureRecognizer(side)
             host = window
         }
 
         func detach() {
-            host?.removeGestureRecognizer(handle)
             host?.removeGestureRecognizer(side)
             host = nil
         }
 
-        @objc private func handleChanged() { onHandle(handle.state, handle.translation(in: host).y) }
-        @objc private func sideChanged() { onSide(side.state, -side.translation(in: host).x) }
+        @objc private func sideChanged() { onSide(side.state, side.translation(in: host).y) }
     }
 }
 
@@ -407,31 +396,17 @@ struct StreamScreen: View {
     /// Whether the picture is zoomed, as the zoom's model last said (it is held, not watched: `zoom`).
     @State private var zoomedNow = false
 
-    /// The lifted picture's two edges (the iPad experiment): a grip at the left, where a drag up or down moves the
-    /// picture (`KeyboardEdgePans`' handle, on the window: a tap there still reaches the Mac), a grip at the right,
-    /// and, after one finger's swipe in from the right edge, the touch mode's and the keyboard's buttons there
-    /// (Yoonseok, 2026-12-17: "the user swipe one finger in from the right edge then it reveals the trackpad/touch
-    /// mode control and the keyboard control"). `origin`: this view's on the screen, as the fit's room is the screen's.
+    /// The lifted picture's right edge (the iPad experiment), with nothing drawn until it is used: one finger's swipe
+    /// in from the right edge brings in a strip with the touch mode's and the keyboard's buttons, and the same stroke
+    /// going on up or down, or a drag up or down on the strip, moves the picture (Yoonseok, 2026-12-17: "the user
+    /// swipe one finger in from the right edge then it reveals the trackpad/touch mode control and the keyboard
+    /// control", then "let's remove the left swipe in, and merge the up/down gesture to the right one"). `origin`:
+    /// this view's on the screen, as the fit's room is the screen's.
     private func keyboardEdges(_ fit: KeyboardFit, size: CGSize, origin: CGPoint) -> some View {
         let top = fit.top - origin.y, height = max(0, fit.bottom - fit.top)
         let mode = TouchMode.stored(touchModeRaw)
         let side = Self.keyboardBar
         return ZStack(alignment: .topLeading) {
-            if keyboardHandleIn {
-                // The handle, while its drag lasts: in from the left edge, then up or down (Yoonseok, 2026-12-17: "it
-                // covers full height of shown desktop just like the right one and to distinguish from the normal
-                // mouse use, the user swipe a little in from out of left edge and move up down").
-                Image(systemName: "arrow.up.and.down")
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(Palette.text)
-                    .frame(width: side, height: side)
-                    .padding(.top, 6)
-                    .frame(width: side, height: height, alignment: .top)
-                    .background(Palette.bar.opacity(0.7))
-                    .offset(x: 0, y: top)
-                    .allowsHitTesting(false)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
             if keyboardSideIn {
                 VStack(spacing: 4) {
                     Button { touchModeRaw = mode.other.rawValue; holdKeyboardSide() } label: {
@@ -461,9 +436,18 @@ struct StreamScreen: View {
                 // don't need to show the handles on both side" and "I want the right strip a little transparent").
                 .background(Palette.bar.opacity(0.7))
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 12).onEnded { drag in
-                    if drag.translation.width > 24 { withAnimation(.easeOut(duration: 0.2)) { keyboardSideIn = false } }
-                })
+                // On the strip: a drag up or down moves the picture, a swipe to the right sends the strip away.
+                .gesture(DragGesture(minimumDistance: 12)
+                    .onChanged { drag in
+                        guard abs(drag.translation.height) > abs(drag.translation.width) || keyboardScrollFrom != nil else { return }
+                        keyboardScrolled(by: drag.translation.height, overflow: fit.overflow)
+                        holdKeyboardSide()
+                    }
+                    .onEnded { drag in
+                        let scrolled = keyboardScrollFrom != nil
+                        keyboardScrollFrom = nil
+                        if !scrolled, drag.translation.width > 24 { withAnimation(.easeOut(duration: 0.2)) { keyboardSideIn = false } }
+                    })
                 .offset(x: size.width - side, y: top)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -472,8 +456,6 @@ struct StreamScreen: View {
     }
     /// The right edge's controls are in (`keyboardEdges`); they go again five seconds after the last use.
     @State private var keyboardSideIn = false
-    /// The left edge's handle is held (`keyboardHandleMoved`): its strip shows.
-    @State private var keyboardHandleIn = false
     @State private var keyboardSideUse = 0
     private func holdKeyboardSide() {
         keyboardSideUse += 1
@@ -482,25 +464,25 @@ struct StreamScreen: View {
             if use == keyboardSideUse { withAnimation(.easeOut(duration: 0.2)) { keyboardSideIn = false } }
         }
     }
-    /// The left edge's handle (KeyboardEdgePans): the picture follows the finger, up to its foot on the keyboard and
-    /// down to its top at the screen's.
-    private func keyboardHandleMoved(_ state: UIGestureRecognizer.State, travel: CGFloat, overflow: CGFloat) {
+    /// The picture follows a finger that has gone `travel` down since its drag began: up to its foot on the keyboard
+    /// and down to its top at the screen's.
+    private func keyboardScrolled(by travel: CGFloat, overflow: CGFloat) {
+        let from = keyboardScrollFrom ?? min(max(0, keyboardScroll), overflow)
+        keyboardScrollFrom = from
+        keyboardScroll = min(max(0, from - travel), overflow)
+    }
+    /// The swipe in from the right edge (KeyboardEdgePans): the controls come in as it begins, the picture follows
+    /// the finger up and down while it lasts, and the controls stay five seconds after its lift.
+    private func keyboardSideMoved(_ state: UIGestureRecognizer.State, travel: CGFloat, overflow: CGFloat) {
         switch state {
         case .began, .changed:
-            if !keyboardHandleIn { withAnimation(.easeOut(duration: 0.15)) { keyboardHandleIn = true } }
-            let from = keyboardScrollFrom ?? min(max(0, keyboardScroll), overflow)
-            keyboardScrollFrom = from
-            keyboardScroll = min(max(0, from - travel), overflow)
+            if !keyboardSideIn { withAnimation(.easeOut(duration: 0.2)) { keyboardSideIn = true } }
+            keyboardSideUse += 1   // no going away under the finger
+            keyboardScrolled(by: travel, overflow: overflow)
         default:
             keyboardScrollFrom = nil
-            withAnimation(.easeOut(duration: 0.2)) { keyboardHandleIn = false }
+            holdKeyboardSide()
         }
-    }
-    /// The swipe in from the right edge (KeyboardEdgePans): far enough at its lift, the controls come in.
-    private func keyboardSideMoved(_ state: UIGestureRecognizer.State, travel: CGFloat) {
-        guard state == .ended, travel > 30 else { return }
-        withAnimation(.easeOut(duration: 0.2)) { keyboardSideIn = true }
-        holdKeyboardSide()
     }
     /// The landscape panel's frame on the screen while nothing lifts it.
     @State private var restPanel: CGRect = .zero
@@ -1801,10 +1783,9 @@ struct StreamScreen: View {
             }
             // The keyboard's coming and going moves it; the scroll bar's drag does not wait for an animation.
             .animation(.easeOut(duration: 0.25), value: fit.active)
-            .onChange(of: fit.active) { _, _ in keyboardScroll = 0; keyboardScrollFrom = nil; keyboardSideIn = false; keyboardHandleIn = false }
+            .onChange(of: fit.active) { _, _ in keyboardScroll = 0; keyboardScrollFrom = nil; keyboardSideIn = false }
             .background(KeyboardEdgePans(enabled: fit.active,
-                                         onHandle: { keyboardHandleMoved($0, travel: $1, overflow: fit.overflow) },
-                                         onSide: { keyboardSideMoved($0, travel: $1) }))
+                                         onSide: { keyboardSideMoved($0, travel: $1, overflow: fit.overflow) }))
             .onReceive(zoom.objectWillChange) { _ in
                 DispatchQueue.main.async { let now = zoom.zoom.isZoomed; if now != zoomedNow { zoomedNow = now } }
             }
